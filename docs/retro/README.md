@@ -3,6 +3,8 @@
 One file per session, newest first, written by the `retro` skill and committed by the operator. Each retro carries its own verification loop and owed actions; read the newest one first.
 
 ## Index
+- 2026-11-29 [ingest-one-load-path](2026-11-29-ingest-one-load-path.md) — refactor/ingest-one-load-path, 1458ee5..0c1a70c (#31) — a test moved to a new interface lost asserts; diff old vs new before deleting
+- 2026-11-20 [pipeline-export-tableau](2026-11-20-pipeline-export-tableau.md) — main, 3a93b0b..1458ee5 (#28–#30) — Tableau Public refreshes only from Google Sheets; the chart is re-exported by hand
 - 2026-11-20 [whd-weekly-hardening](2026-11-20-whd-weekly-hardening.md) — main, a340319..3a93b0b (#19–#27) — a 204 fix made a broken filter look like a quiet week; a canary closes it
 - 2026-11-14 [m2-airflow-secrets](2026-11-14-m2-airflow-secrets.md) — main, 0aa8d91..a340319 — `--plain | wc -c` reads one byte over the stored length; use the JSON length
 - 2026-11-13 [m1-close-out](2026-11-13-m1-close-out.md) — main, 39f1f70..0aa8d91 — a graduated rule that still bit (push to a merged PR) needs enforcement, not restating
