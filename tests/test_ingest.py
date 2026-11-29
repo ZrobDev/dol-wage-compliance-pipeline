@@ -67,7 +67,6 @@ def test_run_resumes_matching_checkpoint_and_ignores_different_since(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since=None,
-            load_page=loader,
             page_size=10,
             page_pause=0,
         )
@@ -80,7 +79,6 @@ def test_run_resumes_matching_checkpoint_and_ignores_different_since(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since=None,
-            load_page=loader,
             page_size=10,
             page_pause=0,
         )
@@ -100,7 +98,6 @@ def test_run_sends_incremental_filter(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since="2026-01-16T13:04:16",
-            load_page=loader,
             page_pause=0,
         )
     assert json.loads(seen["filter_object"]) == {
@@ -125,10 +122,9 @@ def test_run_treats_204_as_no_new_rows(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since="2026-01-16T13:04:16",
-            load_page=loader,
             page_pause=0,
         )
-    assert result == (0, 0, 0)
+    assert result == (0, 0)
     assert len(calls) == 1
     assert not (tmp_path / "whd_checkpoint.json").exists()
     assert not (tmp_path / "pages").exists()
@@ -146,13 +142,12 @@ def test_run_writes_deterministic_pages_and_clears_checkpoint(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since=None,
-            load_page=loader,
             page_size=2,
             page_pause=0,
         )
     (page,) = (tmp_path / "pages").glob("whd_full_00000000_*.json.gz")
     first_bytes = page.read_bytes()
-    assert result == (2, 3, 3)
+    assert result == (2, 3)
     assert not (tmp_path / "whd_checkpoint.json").exists()
 
     responses[:] = [rows(0, 2), rows(2, 1)]
@@ -162,7 +157,6 @@ def test_run_writes_deterministic_pages_and_clears_checkpoint(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since=None,
-            load_page=loader,
             page_size=2,
             page_pause=0,
         )
@@ -176,7 +170,6 @@ def test_run_writes_deterministic_pages_and_clears_checkpoint(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since=None,
-            load_page=loader,
             page_size=2,
             page_pause=0,
         )
@@ -200,7 +193,6 @@ def test_run_raises_on_500_after_a_full_page_and_keeps_the_checkpoint(tmp_path):
             api_key=KEY,
             state_dir=tmp_path,
             since=None,
-            load_page=loader,
             sleep=lambda _: None,
             page_size=2,
             page_pause=0,
@@ -295,7 +287,7 @@ def test_incremental_run_restarts_at_zero_despite_a_matching_checkpoint(tmp_path
         return httpx.Response(204)
 
     with client(handler) as http:
-        run(http, api_key=KEY, state_dir=tmp_path, since=since, load_page=loader, page_pause=0)
+        run(http, api_key=KEY, state_dir=tmp_path, since=since, page_pause=0)
     assert offsets == [0]
 
 

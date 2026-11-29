@@ -145,12 +145,15 @@ def run(
     api_key: str,
     state_dir: Path,
     since: str | None,
-    load_page: Callable[[Path], int],
     sleep: Callable[[float], None] = time.sleep,
     # The API rejects responses over 6 MB (HTTP 413); rows are ~2.8 KB, so 1,500 rows is ~4.2 MB.
     page_size: int = 1_500,
     page_pause: float = 3.0,
-) -> tuple[int, int, int]:
+) -> tuple[int, int]:
+    """Fetch every page past `since` into page files; return (pages, rows fetched).
+
+    Nothing is loaded here. The caller loads the pending page files in one pass (ADR 0005).
+    """
     state_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = state_dir / "whd_checkpoint.json"
     pages_dir = state_dir / "pages"
@@ -171,7 +174,7 @@ def run(
                 saved.get("written_at", "unknown"),
             )
 
-    pages = rows_fetched = rows_loaded = 0
+    pages = rows_fetched = 0
     while True:
         # A run ends on a short page. Any error, a 500 included, raises and keeps the
         # checkpoint: the API answers 500 past the end, but a run only gets there when the
@@ -196,7 +199,6 @@ def run(
             if stale != page:
                 stale.unlink()
         _write_atomic(page, body)
-        rows_loaded += load_page(page)
         offset += len(data)
         _write_checkpoint(checkpoint, offset, since)
         if len(data) < page_size:
@@ -204,4 +206,4 @@ def run(
         sleep(page_pause)
 
     checkpoint.unlink(missing_ok=True)
-    return pages, rows_fetched, rows_loaded
+    return pages, rows_fetched

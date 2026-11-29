@@ -35,8 +35,8 @@ def main(argv=None) -> int:
     ingest.add_argument(
         "--defer-load",
         action="store_true",
-        help="write every page to disk first and load them in one COPY at the end; use it for "
-        "a backfill, where a COPY per page keeps the warehouse awake for hours",
+        help="no-op, kept so existing commands still parse: ingest always writes every page "
+        "to disk first and loads them in one COPY at the end (ADR 0005)",
     )
     ingest.add_argument(
         "--empty-exit-code",
@@ -105,12 +105,11 @@ def _dispatch(args: argparse.Namespace) -> int:
         since = resolve_since(args.state_dir, args.full, lambda: warehouse.watermark(conn))
         try:
             with httpx.Client(timeout=120) as client:
-                pages, fetched, loaded = run(
+                pages, fetched = run(
                     client,
                     api_key=api_key,
                     state_dir=args.state_dir,
                     since=since,
-                    load_page=(lambda page: 0) if args.defer_load else warehouse.make_loader(conn),
                     page_pause=args.page_pause,
                 )
                 if since is not None and fetched == 0:
@@ -124,31 +123,28 @@ def _dispatch(args: argparse.Namespace) -> int:
                         )
         except IngestError as error:
             print(error, file=sys.stderr)
-            if args.defer_load:  # whatever was fetched before the error still gets loaded
-                _, partial = load_pending(conn, args.state_dir)
-                print(f"loaded {partial} rows fetched before the error", file=sys.stderr)
+            # Whatever was fetched before the error still gets loaded.
+            _, partial = load_pending(conn, args.state_dir)
+            print(f"loaded {partial} rows fetched before the error", file=sys.stderr)
             return 2
-        if args.defer_load:
-            # Every page on disk that Snowflake lacks, including pages from an earlier run that
-            # was interrupted, so a resumed --defer-load never leaves fetched pages behind.
-            _, loaded = load_pending(conn, args.state_dir)
+        # Every page on disk that Snowflake lacks, including pages from an earlier run that
+        # was interrupted, so a resumed run never leaves fetched pages behind.
+        _, loaded = load_pending(conn, args.state_dir)
     finally:
         conn.close()
 
     print(f"pages={pages} fetched={fetched} loaded={loaded} since={since or 'full'}")
     if args.empty_exit_code is not None and fetched == 0 and loaded == 0:
         return args.empty_exit_code
-    if args.defer_load:
-        # load_pending raises if COPY fails. Its row count can sit below or above `fetched`:
-        # COPY skips re-fetched identical pages, and it also loads pages left by earlier runs.
-        return 0
-    return 0 if loaded >= fetched else 1
+    # load_pending raises if COPY fails. Its row count can sit below or above `fetched`:
+    # COPY skips re-fetched identical pages, and it also loads pages left by earlier runs.
+    return 0
 
 
 def load_pending(conn, state_dir: Path) -> tuple[int, int]:
     pages = sorted((state_dir / "pages").glob("whd_*.json.gz"))
     try:
-        return len(pages), warehouse.load_pages(conn, pages, force=False)
+        return len(pages), warehouse.load_pages(conn, pages)
     except Exception:
         print(
             f"Loading failed; the {len(pages)} page files are kept in {state_dir}/pages. "

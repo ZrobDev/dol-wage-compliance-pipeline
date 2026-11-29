@@ -154,7 +154,6 @@ def test_checkpoint_records_when_it_was_written(tmp_path):
             api_key="TESTKEY-not-real-123",
             state_dir=tmp_path,
             since=None,
-            load_page=lambda page: 0,
             sleep=lambda seconds: None,
             page_size=2,
         )
@@ -177,6 +176,6 @@ def test_resume_logs_when_the_checkpoint_was_written(tmp_path, caplog):
         return httpx.Response(200, json={"data": []})
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http, caplog.at_level("WARNING"):
-        run(http, api_key="k", state_dir=tmp_path, since=None, load_page=lambda page: 0)
+        run(http, api_key="k", state_dir=tmp_path, since=None)
     assert offsets == [4]
     assert "checkpoint written at 2026-11-01T00:00:00+00:00" in caplog.text
