@@ -12,7 +12,7 @@ A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) e
 ```
 DOL WHD API  (key in the query string, 6 MB response cap, ~10 requests per 15 min)
   -> pipeline ingest   Python + httpx: 1,500-row pages, backoff on 429, 502, 503 and 504, resumable checkpoint,
-                       load_dt watermark, key redaction; --defer-load for backfills
+                       load_dt watermark, key redaction; every page to disk, then one COPY
   -> Snowflake RAW     internal stage, PUT + COPY into one VARIANT column (append-only)
   -> dbt staging       base_whd__enforcement (newest version per case)
                        stg_whd__cases, stg_whd__case_acts (27 acts unpivoted)
@@ -26,6 +26,7 @@ Decisions are recorded in `docs/adr/`:
 - **0002:** the public export holds aggregates only, under a small-cell rule.
 - **0003:** a thin ingest CLI now, with orchestration in M2.
 - **0004:** a durable state directory (`PIPELINE_STATE_DIR`) for the checkpoint and page files, with one writer at a time.
+- **0005:** ingest loads in one pass; the per-page COPY is gone.
 
 ## What the data says about itself
 
@@ -47,7 +48,7 @@ Snowflake Standard on AWS us-east-1, at $2.00 per credit, with an XS warehouse t
 
 Measured on the resource monitor: the bulk load, three full builds, the checks and the export together used 0.18 credits ($0.36), about 11 minutes of XS time. The monitor can't split one run from the next, so the per-run figures are runtime × 1 credit per hour, plus the 60-second suspend tail.
 
-Loading a backfill one page per COPY kept the warehouse awake about a third of the time, and nearly used up the monthly cap in two hours. `pipeline ingest --defer-load` loads all pages in one pass instead.
+Loading a backfill one page per COPY kept the warehouse awake about a third of the time, and nearly used up the monthly cap in two hours. `pipeline ingest` now always loads all pages in one pass (ADR 0005); `--defer-load` is kept as a no-op.
 
 ## Running it
 
