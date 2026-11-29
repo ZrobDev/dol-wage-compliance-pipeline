@@ -7,7 +7,7 @@ import httpx
 
 from pipeline import warehouse
 from pipeline.export import ExportError, check_small_cells, write_csv
-from pipeline.ingest import IngestError, newest_load_dt, resolve_since, run
+from pipeline.ingest import IngestError, ingest, load_pending
 from pipeline.secrets import secret
 from pipeline.state import StateDirError, exclusive, resolve_state_dir
 
@@ -18,27 +18,27 @@ def main(argv=None) -> int:
 
     parser = argparse.ArgumentParser()
     subcommands = parser.add_subparsers(dest="command", required=True)
-    ingest = subcommands.add_parser("ingest")
-    ingest.add_argument(
+    ingest_parser = subcommands.add_parser("ingest")
+    ingest_parser.add_argument(
         "--full",
         action="store_true",
         help="ignore the load_dt watermark and pull every record; an interrupted full run "
         "resumes from its checkpoint (delete whd_checkpoint.json in the state dir to start from zero)",
     )
-    ingest.add_argument(
+    ingest_parser.add_argument(
         "--state-dir",
         type=Path,
         default=None,
         help="checkpoint and page files; default $PIPELINE_STATE_DIR (absolute, provisioned volume with its marker), else ./state",
     )
-    ingest.add_argument("--page-pause", type=float, default=3.0)
-    ingest.add_argument(
+    ingest_parser.add_argument("--page-pause", type=float, default=3.0)
+    ingest_parser.add_argument(
         "--defer-load",
         action="store_true",
         help="no-op, kept so existing commands still parse: ingest always writes every page "
         "to disk first and loads them in one COPY at the end (ADR 0005)",
     )
-    ingest.add_argument(
+    ingest_parser.add_argument(
         "--empty-exit-code",
         type=int,
         default=None,
@@ -93,7 +93,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "load":
         conn = warehouse.connect()
         try:
-            files, loaded = load_pending(conn, args.state_dir)
+            files, loaded = load_pending(warehouse.Snowflake(conn), args.state_dir)
         finally:
             conn.close()
         print(f"files={files} newly_loaded_rows={loaded}")
@@ -102,53 +102,26 @@ def _dispatch(args: argparse.Namespace) -> int:
     api_key = secret("DOL_API_KEY")
     conn = warehouse.connect()
     try:
-        since = resolve_since(args.state_dir, args.full, lambda: warehouse.watermark(conn))
-        try:
-            with httpx.Client(timeout=120) as client:
-                pages, fetched = run(
-                    client,
-                    api_key=api_key,
-                    state_dir=args.state_dir,
-                    since=since,
-                    page_pause=args.page_pause,
-                )
-                if since is not None and fetched == 0:
-                    # A broken filter or a renamed field also returns nothing; DOL loads about
-                    # quarterly, so no time threshold could tell that from a quiet stretch.
-                    newest = newest_load_dt(client, api_key=api_key)
-                    if newest > since:
-                        raise IngestError(
-                            f"the load_dt filter matched nothing, but the API's newest load_dt "
-                            f"{newest} is past the watermark {since}"
-                        )
-        except IngestError as error:
-            print(error, file=sys.stderr)
-            # Whatever was fetched before the error still gets loaded.
-            _, partial = load_pending(conn, args.state_dir)
-            print(f"loaded {partial} rows fetched before the error", file=sys.stderr)
-            return 2
-        # Every page on disk that Snowflake lacks, including pages from an earlier run that
-        # was interrupted, so a resumed run never leaves fetched pages behind.
-        _, loaded = load_pending(conn, args.state_dir)
+        with httpx.Client(timeout=120) as client:
+            outcome = ingest(
+                client,
+                warehouse.Snowflake(conn),
+                api_key=api_key,
+                state_dir=args.state_dir,
+                full=args.full,
+                page_pause=args.page_pause,
+            )
+    except IngestError as error:
+        print(error, file=sys.stderr)
+        return 2
     finally:
         conn.close()
 
-    print(f"pages={pages} fetched={fetched} loaded={loaded} since={since or 'full'}")
-    if args.empty_exit_code is not None and fetched == 0 and loaded == 0:
+    # whd_weekly's ping_ok sends this last stdout line (the BashOperator's XCom) as the ping body.
+    print(
+        f"pages={outcome.pages} fetched={outcome.fetched} loaded={outcome.loaded} "
+        f"since={outcome.since or 'full'}"
+    )
+    if args.empty_exit_code is not None and outcome.quiet:
         return args.empty_exit_code
-    # load_pending raises if COPY fails. Its row count can sit below or above `fetched`:
-    # COPY skips re-fetched identical pages, and it also loads pages left by earlier runs.
     return 0
-
-
-def load_pending(conn, state_dir: Path) -> tuple[int, int]:
-    pages = sorted((state_dir / "pages").glob("whd_*.json.gz"))
-    try:
-        return len(pages), warehouse.load_pages(conn, pages)
-    except Exception:
-        print(
-            f"Loading failed; the {len(pages)} page files are kept in {state_dir}/pages. "
-            "Fix the cause, then run `pipeline load`.",
-            file=sys.stderr,
-        )
-        raise

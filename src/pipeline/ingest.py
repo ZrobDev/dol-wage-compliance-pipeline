@@ -6,8 +6,10 @@ import os
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 
@@ -207,3 +209,86 @@ def run(
 
     checkpoint.unlink(missing_ok=True)
     return pages, rows_fetched
+
+
+class Warehouse(Protocol):
+    """The seam to the warehouse: Snowflake in production (`warehouse.Snowflake`), in memory in tests."""
+
+    def watermark(self) -> str | None: ...
+
+    def load(self, page_files: list[Path]) -> int:
+        """Load the page files in one pass and return the rows newly loaded; skip files already loaded."""
+        ...
+
+
+@dataclass(frozen=True)
+class Outcome:
+    pages: int
+    fetched: int
+    loaded: int
+    since: str | None
+
+    @property
+    def quiet(self) -> bool:
+        """Nothing fetched and nothing left over to load: the scheduler can skip what follows."""
+        return self.fetched == 0 and self.loaded == 0
+
+
+def load_pending(warehouse: Warehouse, state_dir: Path) -> tuple[int, int]:
+    """Load every page file in the state dir that the warehouse lacks; return (files, rows loaded)."""
+    pages = sorted((state_dir / "pages").glob("whd_*.json.gz"))
+    try:
+        return len(pages), warehouse.load(pages)
+    except Exception:
+        LOGGER.error(
+            "Loading failed; the %s page files are kept in %s/pages. "
+            "Fix the cause, then run `pipeline load`.",
+            len(pages),
+            state_dir,
+        )
+        raise
+
+
+def ingest(
+    client: httpx.Client,
+    warehouse: Warehouse,
+    *,
+    api_key: str,
+    state_dir: Path,
+    full: bool,
+    page_pause: float = 3.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Outcome:
+    """Fetch every record past the watermark into page files, then load them in one pass (ADR 0005).
+
+    An interrupted run finishes first (`resolve_since`). Raises IngestError, after loading
+    whatever was fetched before the failure, when the API fails or the load_dt filter is broken.
+    """
+    since = resolve_since(state_dir, full, warehouse.watermark)
+    try:
+        pages, fetched = run(
+            client,
+            api_key=api_key,
+            state_dir=state_dir,
+            since=since,
+            sleep=sleep,
+            page_pause=page_pause,
+        )
+        if since is not None and fetched == 0:
+            # A broken filter or a renamed field also returns nothing; DOL loads about
+            # quarterly, so no time threshold could tell that from a quiet stretch.
+            newest = newest_load_dt(client, api_key=api_key, sleep=sleep)
+            if newest > since:
+                raise IngestError(
+                    f"the load_dt filter matched nothing, but the API's newest load_dt "
+                    f"{newest} is past the watermark {since}"
+                )
+    except IngestError:
+        _, partial = load_pending(warehouse, state_dir)
+        LOGGER.error("loaded %s rows fetched before the error", partial)
+        raise
+    # Every page on disk that the warehouse lacks, including pages from an earlier run that was
+    # interrupted. The count can sit below or above `fetched`: COPY skips re-fetched identical
+    # pages, and it also loads pages left by earlier runs.
+    _, loaded = load_pending(warehouse, state_dir)
+    return Outcome(pages, fetched, loaded, since)
