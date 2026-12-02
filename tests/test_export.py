@@ -3,9 +3,9 @@ from decimal import Decimal
 
 import pytest
 
-from pipeline import cli, warehouse
+from pipeline import cli, state, warehouse
 from pipeline.export import EXIT_UNSAFE
-from pipeline.state import EXIT_LOCKED, exclusive
+from pipeline.state import EXIT_LOCKED
 
 HEADER = [
     "sector_code",
@@ -96,5 +96,5 @@ def test_export_exits_locked_before_connecting(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cli.warehouse, "connect", lambda: pytest.fail("connected while the lock was held")
     )
-    with exclusive(tmp_path):
+    with state.open(tmp_path):
         assert cli.main(["export", "--state-dir", str(tmp_path)]) == EXIT_LOCKED

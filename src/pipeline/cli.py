@@ -5,11 +5,11 @@ from pathlib import Path
 
 import httpx
 
-from pipeline import warehouse
+from pipeline import state, warehouse
 from pipeline.export import ExportError, check_small_cells, write_csv
 from pipeline.ingest import IngestError, ingest, load_pending
 from pipeline.secrets import secret
-from pipeline.state import StateDirError, exclusive, resolve_state_dir
+from pipeline.state import StateDirError
 
 
 def main(argv=None) -> int:
@@ -68,16 +68,14 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        args.state_dir = resolve_state_dir(args.state_dir)
-        with exclusive(args.state_dir):
-            return _dispatch(args)
+        with state.open(args.state_dir) as sd:
+            return _dispatch(args, sd)
     except (StateDirError, ExportError) as error:
         print(error, file=sys.stderr)
         return error.exit_code
 
 
-def _dispatch(args: argparse.Namespace) -> int:
-
+def _dispatch(args: argparse.Namespace, sd: state.StateDir) -> int:
     if args.command == "export":
         conn = warehouse.connect()
         try:
@@ -85,7 +83,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         finally:
             conn.close()
         check_small_cells(header, rows)
-        path = args.state_dir / "exports" / "agg_industry_state_year.csv"
+        path = sd.path / "exports" / "agg_industry_state_year.csv"
         write_csv(header, rows, path)
         print(f"rows={len(rows)} path={path}")
         return 0
@@ -93,7 +91,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "load":
         conn = warehouse.connect()
         try:
-            files, loaded = load_pending(warehouse.Snowflake(conn), args.state_dir)
+            files, loaded = load_pending(warehouse.Snowflake(conn), sd)
         finally:
             conn.close()
         print(f"files={files} newly_loaded_rows={loaded}")
@@ -107,7 +105,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 client,
                 warehouse.Snowflake(conn),
                 api_key=api_key,
-                state_dir=args.state_dir,
+                state=sd,
                 full=args.full,
                 page_pause=args.page_pause,
             )

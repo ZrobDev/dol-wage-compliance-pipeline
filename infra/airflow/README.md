@@ -1,6 +1,6 @@
 # Airflow on the homelab (M2)
 
-Airflow 3.3.2 (LocalExecutor) and Cosmos 1.15.1 run the pipeline weekly on one Docker host: an unprivileged LXC container on the homelab. The DAG is `airflow/dags/whd_weekly.py`. It runs `pipeline ingest --defer-load`, then each dbt model and its tests as Cosmos tasks.
+Airflow 3.3.2 (LocalExecutor) and Cosmos 1.15.1 run the pipeline weekly on one Docker host: an unprivileged LXC container on the homelab. The DAG is `airflow/dags/whd_weekly.py`. It runs `pipeline ingest`, then each dbt model and its tests as Cosmos tasks.
 
 E3 measured this stack at 1.98 GiB peak memory, so the container gets 4 GiB.
 
@@ -135,12 +135,12 @@ Pings are ordinary tasks, not callbacks: Airflow 3 runs callbacks in the dag-pro
 
 ## Backfill
 
-The weekly DAG is incremental. A full backfill (about 6 hours) runs by hand in the scheduler container and always uses `--defer-load`. Pause the DAG first, so the two never meet at the state-dir lock:
+The weekly DAG is incremental. A full backfill (about 6 hours) runs by hand in the scheduler container. Pause the DAG first, so the two never meet at the state-dir lock:
 
 ```bash
 docker compose exec airflow-scheduler airflow dags pause whd_weekly
 # In tmux or another session that survives logout; not `exec -d`, which hides the exit code.
-docker compose exec -T airflow-scheduler /opt/pipeline/.venv/bin/pipeline ingest --full --defer-load; echo "exit=$?"
+docker compose exec -T airflow-scheduler /opt/pipeline/.venv/bin/pipeline ingest --full; echo "exit=$?"
 docker compose exec airflow-scheduler airflow dags unpause whd_weekly
 ```
 

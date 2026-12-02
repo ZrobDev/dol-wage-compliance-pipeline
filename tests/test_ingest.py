@@ -6,14 +6,8 @@ import traceback
 import httpx
 import pytest
 
-from pipeline.ingest import (
-    IngestError,
-    fetch_page,
-    ingest,
-    newest_load_dt,
-    resolve_since,
-    run,
-)
+from pipeline.ingest import IngestError, fetch_page, ingest, newest_load_dt
+from pipeline.state import StateDir
 
 KEY = "TESTKEY-not-real-123"
 
@@ -59,54 +53,32 @@ def test_fetch_page_raises_after_retry_ceiling():
     assert sleeps == [5.0, 10.0]
 
 
-def test_run_resumes_matching_checkpoint_and_ignores_different_since(tmp_path):
-    checkpoint = tmp_path / "whd_checkpoint.json"
-    checkpoint.write_text('{"offset": 20000, "since": null}')
+def test_ingest_resumes_a_full_checkpoint_and_restarts_over_an_incremental_one(tmp_path):
+    sd = StateDir(tmp_path)
+    sd.advance(20000, None)
     offsets = []
 
     def handler(request):
         offsets.append(int(request.url.params["offset"]))
         return httpx.Response(200, json={"data": []})
 
-    with client(handler) as http:
-        run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since=None,
-            page_size=10,
-            page_pause=0,
-        )
+    run_ingest(tmp_path, MemoryWarehouse(), handler, page_size=10)
     assert offsets == [20000]
 
-    checkpoint.write_text('{"offset": 20000, "since": "2025-01-01T00:00:00"}')
-    with client(handler) as http:
-        run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since=None,
-            page_size=10,
-            page_pause=0,
-        )
+    sd.advance(20000, "2025-01-01T00:00:00")
+    run_ingest(tmp_path, MemoryWarehouse(), handler, full=True, page_size=10)
     assert offsets[-1] == 0
 
 
-def test_run_sends_incremental_filter(tmp_path):
+def test_ingest_sends_the_incremental_filter(tmp_path):
     seen = {}
 
     def handler(request):
         seen.update(request.url.params)
-        return httpx.Response(200, json={"data": []})
+        # One short page: rows were fetched, so the newest-load_dt canary never runs.
+        return httpx.Response(200, json={"data": rows(0, 1)})
 
-    with client(handler) as http:
-        run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since="2026-01-16T13:04:16",
-            page_pause=0,
-        )
+    run_ingest(tmp_path, MemoryWarehouse(watermark="2026-01-16T13:04:16"), handler)
     assert json.loads(seen["filter_object"]) == {
         "field": "load_dt",
         "operator": "gt",
@@ -114,78 +86,47 @@ def test_run_sends_incremental_filter(tmp_path):
     }
 
 
-def test_run_treats_204_as_no_new_rows(tmp_path):
+def test_ingest_treats_204_as_no_new_rows(tmp_path):
     # The API answers 204 when no row has load_dt past the watermark.
-    calls = []
-
-    def handler(request):
-        calls.append(request)
-        return httpx.Response(204)
-
-    (tmp_path / "whd_checkpoint.json").write_text('{"offset": 0, "since": "2026-01-16T13:04:16"}')
-    with client(handler) as http:
-        result = run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since="2026-01-16T13:04:16",
-            page_pause=0,
-        )
-    assert result == (0, 0)
-    assert len(calls) == 1
-    assert not (tmp_path / "whd_checkpoint.json").exists()
-    assert not (tmp_path / "pages").exists()
+    since = "2026-01-16T13:04:16"
+    sd = StateDir(tmp_path)
+    sd.advance(0, since)
+    handler, seen = api(filtered=None, newest=since)
+    outcome = run_ingest(tmp_path, MemoryWarehouse(), handler)
+    assert (outcome.pages, outcome.fetched) == (0, 0)
+    assert len([r for r in seen if "filter_object" in r]) == 1
+    assert sd.resume(False, lambda: "no-checkpoint") == ("no-checkpoint", 0)
+    assert sd.pending() == []
 
 
-def test_run_writes_deterministic_pages_and_clears_checkpoint(tmp_path):
+def test_ingest_writes_deterministic_pages_and_clears_checkpoint(tmp_path):
+    sd = StateDir(tmp_path)
     responses = [rows(0, 2), rows(2, 1)]
 
     def handler(request):
         return httpx.Response(200, json={"data": responses.pop(0)})
 
-    with client(handler) as http:
-        result = run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since=None,
-            page_size=2,
-            page_pause=0,
-        )
-    (page,) = (tmp_path / "pages").glob("whd_full_00000000_*.json.gz")
+    outcome = run_ingest(tmp_path, MemoryWarehouse(), handler, full=True, page_size=2)
+    page = sd.pending()[0]
+    assert page.name == page_name(tmp_path, None, 0, rows(0, 2))
     first_bytes = page.read_bytes()
-    assert result == (2, 3)
-    assert not (tmp_path / "whd_checkpoint.json").exists()
+    assert (outcome.pages, outcome.fetched) == (2, 3)
+    assert sd.resume(False, lambda: "no-checkpoint") == ("no-checkpoint", 0)
 
     responses[:] = [rows(0, 2), rows(2, 1)]
-    with client(handler) as http:
-        run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since=None,
-            page_size=2,
-            page_pause=0,
-        )
+    run_ingest(tmp_path, MemoryWarehouse(), handler, full=True, page_size=2)
     assert page.read_bytes() == first_bytes
 
     # Changed data at offset 0 replaces the older version on disk instead of sitting beside it.
     responses[:] = [rows(0, 1) + rows(5, 1), rows(2, 1)]
-    with client(handler) as http:
-        run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since=None,
-            page_size=2,
-            page_pause=0,
-        )
-    (newer,) = (tmp_path / "pages").glob("whd_full_00000000_*.json.gz")
+    run_ingest(tmp_path, MemoryWarehouse(), handler, full=True, page_size=2)
+    newer = sd.pending()[0]
+    assert newer.name == page_name(tmp_path, None, 0, rows(0, 1) + rows(5, 1))
     assert newer != page
-    assert len(list((tmp_path / "pages").glob("whd_full_*.json.gz"))) == 2
+    assert len(sd.pending()) == 2
 
 
-def test_run_raises_on_500_after_a_full_page_and_keeps_the_checkpoint(tmp_path):
+def test_ingest_raises_on_500_after_a_full_page_and_keeps_the_checkpoint(tmp_path):
     calls = []
 
     def handler(request):
@@ -194,21 +135,29 @@ def test_run_raises_on_500_after_a_full_page_and_keeps_the_checkpoint(tmp_path):
             return httpx.Response(200, json={"data": rows(0, 2)})
         return httpx.Response(500, json={"data": []})
 
-    with client(handler) as http, pytest.raises(IngestError) as caught:
-        run(
-            http,
-            api_key=KEY,
-            state_dir=tmp_path,
-            since=None,
-            sleep=lambda _: None,
-            page_size=2,
-            page_pause=0,
-        )
+    with pytest.raises(IngestError) as caught:
+        run_ingest(tmp_path, MemoryWarehouse(), handler, full=True, page_size=2)
     assert caught.value.status == 500
     assert calls == [0, 2]
-    saved = json.loads((tmp_path / "whd_checkpoint.json").read_text())
-    assert {key: saved[key] for key in ("offset", "since")} == {"offset": 2, "since": None}
-    assert set(saved) == {"offset", "since", "written_at"}
+    assert StateDir(tmp_path).resume(True, lambda: None) == (None, 2)
+
+
+def test_ingest_records_progress_after_each_page(tmp_path):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(200, json={"data": [{"case_id": 1}, {"case_id": 2}]})
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(IngestError):
+        run_ingest(tmp_path, MemoryWarehouse(), handler, full=True, page_size=2)
+    sd = StateDir(tmp_path)
+    assert sd.resume(True, lambda: None) == (None, 2)
+    # Atomic writes leave no temporary files behind.
+    assert not list(tmp_path.rglob("*.tmp"))
+    assert len(sd.pending()) == 1
 
 
 @pytest.mark.parametrize("body", [{"data": None}, {"data": {}}, {"rows": []}])
@@ -243,22 +192,6 @@ def test_fetch_page_redacts_key_everywhere(caplog, kind):
     assert error.status == (None if kind == "transport" else 403)
 
 
-def test_resolve_since_finishes_an_interrupted_run_before_going_incremental(tmp_path):
-    def watermark():
-        return "2026-01-16T13:04:16"
-
-    assert resolve_since(tmp_path, full=False, watermark=watermark) == "2026-01-16T13:04:16"
-    assert resolve_since(tmp_path, full=True, watermark=watermark) is None
-
-    (tmp_path / "whd_checkpoint.json").write_text('{"offset": 6000, "since": null}')
-    assert resolve_since(tmp_path, full=False, watermark=watermark) is None
-
-    (tmp_path / "whd_checkpoint.json").write_text(
-        '{"offset": 6000, "since": "2026-01-01T00:00:00"}'
-    )
-    assert resolve_since(tmp_path, full=True, watermark=watermark) is None
-
-
 def test_fetch_page_retries_transport_errors_then_raises_redacted():
     sleeps = []
     outcomes = ["fail", "fail", "ok"]
@@ -286,16 +219,10 @@ def test_incremental_run_restarts_at_zero_despite_a_matching_checkpoint(tmp_path
     # The incremental result set shifts as DOL updates cases; resuming at a stale offset could
     # skip an updated case for good.
     since = "2026-01-16T13:04:16"
-    (tmp_path / "whd_checkpoint.json").write_text(json.dumps({"offset": 3000, "since": since}))
-    offsets = []
-
-    def handler(request):
-        offsets.append(int(request.url.params["offset"]))
-        return httpx.Response(204)
-
-    with client(handler) as http:
-        run(http, api_key=KEY, state_dir=tmp_path, since=since, page_pause=0)
-    assert offsets == [0]
+    StateDir(tmp_path).advance(3000, since)
+    handler, seen = api(filtered=None, newest=since)
+    run_ingest(tmp_path, MemoryWarehouse(), handler)
+    assert [int(r["offset"]) for r in seen if "filter_object" in r] == [0]
 
 
 def test_newest_load_dt_reads_the_newest_record_unfiltered():
@@ -343,16 +270,17 @@ class MemoryWarehouse:
         return sum(loader(path) for path in new)
 
 
-def leftover_page(state_dir, name, count):
-    pages = state_dir / "pages"
-    pages.mkdir(exist_ok=True)
-    (pages / name).write_bytes(gzip.compress(json.dumps(rows(0, count)).encode(), mtime=0))
+def page_name(tmp_path, since, offset, data):
+    """The name StateDir gives a page with this content: content-hashed, so it is deterministic."""
+    return StateDir(tmp_path / "expected").write_page(since, offset, data).name
 
 
 def interrupted_full_run(state_dir):
-    """A full run that wrote its first 2-row page, then died."""
-    leftover_page(state_dir, "whd_full_00000000_old.json.gz", 2)
-    (state_dir / "whd_checkpoint.json").write_text(json.dumps({"offset": 2, "since": None}))
+    """A full run that wrote its first 2-row page, then died. Returns that page."""
+    sd = StateDir(state_dir)
+    old = sd.write_page(None, 0, rows(0, 2))
+    sd.advance(2, None)
+    return old
 
 
 def api(*, filtered=None, newest=WATERMARK, unfiltered_page=None):
@@ -374,34 +302,34 @@ def api(*, filtered=None, newest=WATERMARK, unfiltered_page=None):
     return handler, seen
 
 
-def run_ingest(state_dir, store, handler, *, full=False):
+def run_ingest(state_dir, store, handler, *, full=False, page_size=1_500):
     with client(handler) as http:
         return ingest(
             http,
             store,
             api_key=KEY,
-            state_dir=state_dir,
+            state=StateDir(state_dir),
             full=full,
             page_pause=0,
+            page_size=page_size,
             sleep=lambda _: None,
         )
 
 
 def test_ingest_finishes_an_interrupted_run_and_loads_every_page_in_one_pass(tmp_path):
-    interrupted_full_run(tmp_path)
+    old = interrupted_full_run(tmp_path)
     store = MemoryWarehouse(watermark=WATERMARK)
     handler, seen = api(unfiltered_page=rows(2, 1))
     outcome = run_ingest(tmp_path, store, handler)
     # The checkpoint wins over the watermark: the run resumes unfiltered at offset 2.
     assert [(r["offset"], "filter_object" in r) for r in seen] == [("2", False)]
-    (new,) = (tmp_path / "pages").glob("whd_full_00000002_*.json.gz")
-    assert store.loads == [["whd_full_00000000_old.json.gz", new.name]]
+    assert store.loads == [[old.name, page_name(tmp_path, None, 2, rows(2, 1))]]
     assert (outcome.pages, outcome.fetched, outcome.loaded, outcome.since) == (1, 1, 3, None)
     assert not outcome.quiet
 
 
 def test_ingest_still_loads_what_was_fetched_when_the_api_fails(tmp_path):
-    interrupted_full_run(tmp_path)
+    old = interrupted_full_run(tmp_path)
     store = MemoryWarehouse()
     answers = [httpx.Response(200, json={"data": rows(2, 1_500)}), httpx.Response(403)]
 
@@ -411,10 +339,9 @@ def test_ingest_still_loads_what_was_fetched_when_the_api_fails(tmp_path):
     with pytest.raises(IngestError, match="HTTP 403"):
         run_ingest(tmp_path, store, handler)
     # This run's own full page loads along with the leftover, in the one pass after the error.
-    (written,) = (tmp_path / "pages").glob("whd_full_00000002_*.json.gz")
-    assert store.loads == [["whd_full_00000000_old.json.gz", written.name]]
+    assert store.loads == [[old.name, page_name(tmp_path, None, 2, rows(2, 1_500))]]
     # The checkpoint moved past that page, so the next run resumes after it.
-    assert json.loads((tmp_path / "whd_checkpoint.json").read_text())["offset"] == 1_502
+    assert StateDir(tmp_path).resume(False, lambda: None) == (None, 1_502)
 
 
 def test_ingest_succeeds_when_the_load_skips_identical_pages(tmp_path):
@@ -446,7 +373,7 @@ def test_empty_fetch_with_newer_api_data_fails_as_a_broken_filter(tmp_path):
 
 
 def test_leftover_pages_that_load_are_work_not_a_quiet_week(tmp_path):
-    leftover_page(tmp_path, "whd_2026-11-01T00-00-00_00000000_old.json.gz", 5)
+    StateDir(tmp_path).write_page("2026-11-01T00:00:00", 0, rows(0, 5))
     store = MemoryWarehouse(watermark=WATERMARK)
     handler, _ = api(filtered=None, newest=WATERMARK)
     outcome = run_ingest(tmp_path, store, handler)

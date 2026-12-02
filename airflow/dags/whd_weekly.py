@@ -30,9 +30,9 @@ with DAG(
 ):
     ingest = BashOperator(
         task_id="ingest",
-        # --defer-load: one COPY at the end, never one per page (AGENTS.md). The state dir comes
-        # from PIPELINE_STATE_DIR, never --state-dir: the flag would create a missing mount.
-        bash_command=f"{PIPELINE}/.venv/bin/pipeline ingest --defer-load --empty-exit-code 99",
+        # Ingest loads every page in one COPY at the end (ADR 0005). The state dir comes from
+        # PIPELINE_STATE_DIR, never --state-dir: the flag would create a missing mount.
+        bash_command=f"{PIPELINE}/.venv/bin/pipeline ingest --empty-exit-code 99",
         # A quiet week (DOL loads about quarterly, so most weeks) skips ingest, and with it
         # every dbt task: rebuilding unchanged models only spends warehouse credits.
         skip_on_exit_code=99,
