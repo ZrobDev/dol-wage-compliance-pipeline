@@ -20,3 +20,7 @@ logs/
 # ingest checkpoint and page files
 state/
 dbt/.user.yml
+# locally installed agent skills (not part of the project)
+.claude/
+.agents/
+skills-lock.json

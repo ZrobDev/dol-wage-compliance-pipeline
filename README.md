@@ -2,14 +2,23 @@
 
 A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) enforcement data. It answers three questions: which industries and states see wage-law violations, how much back pay is owed, and how that changes over time.
 
-**Status: M1 (thin slice) done.**
+**Status: M1 (thin slice) done; M2 (orchestration) in progress.**
 - **Data loaded:** every WHD enforcement case (370,964 cases, FY2005 onward).
 - **Models:** a deduplicated staging layer and a star schema, 41 dbt tests.
-- **Public output:** one public aggregate and [one chart on Tableau Public](https://public.tableau.com/views/BackwagesowedbyindustryDOLWHD/BackwagesowedbyindustryDOLWHD). Next is M2: orchestration with Airflow.
+- **Public output:** one public aggregate and [one chart on Tableau Public](https://public.tableau.com/views/BackwagesowedbyindustryDOLWHD/BackwagesowedbyindustryDOLWHD).
+- **Orchestration:** a weekly Airflow DAG on a homelab Docker host runs the incremental ingest and every dbt model, with alerts on healthchecks.io (`infra/airflow/`).
 
 ## Architecture
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/architecture-dark.png">
+  <img alt="Architecture: the DOL WHD API feeds the pipeline CLI on a homelab Docker host, which writes page files to a state volume and COPYs them into Snowflake RAW; Airflow runs the ingest and, through Cosmos, dbt, which builds the public aggregate; a manual export writes the CSV that is uploaded to Tableau Public. Doppler supplies secrets and Airflow pings healthchecks.io." src="docs/architecture/architecture.png">
+</picture>
+
+Source: `docs/architecture/architecture.src.html`, built with the [stack-diagram](https://github.com/caru-ini/stack-diagram) skill. Icons: svgl, gilbarbara/logos, Lucide, DopplerHQ; brand logos are their owners' trademarks.
+
 ```
+Airflow 3 + Cosmos  (weekly DAG on a homelab Docker host; secrets from Doppler as /run/secrets; pings healthchecks.io)
 DOL WHD API  (key in the query string, 6 MB response cap, ~10 requests per 15 min)
   -> pipeline ingest   Python + httpx: 1,500-row pages, backoff on 429, 502, 503 and 504, resumable checkpoint,
                        load_dt watermark, key redaction; every page to disk, then one COPY
@@ -60,7 +69,7 @@ Prerequisites:
 
 ```
 uv run pytest                                    # offline, no credentials
-uv run pipeline ingest --full --defer-load       # first backfill (~6 h, bound by the API quota)
+uv run pipeline ingest --full                    # first backfill (~6 h, bound by the API quota)
 uv run pipeline ingest                           # later runs: only records past the load_dt watermark
 uv run pipeline load                             # load any page files left on disk
 uv run dbt build --project-dir dbt --profiles-dir dbt
