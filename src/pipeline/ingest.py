@@ -1,17 +1,14 @@
-import gzip
-import hashlib
 import json
 import logging
-import os
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
 import httpx
+
+from pipeline.state import StateDir
 
 LOGGER = logging.getLogger(__name__)
 # The key travels in the query string, and httpx logs every request URL at INFO.
@@ -109,73 +106,21 @@ def newest_load_dt(client: httpx.Client, *, api_key: str, **kwargs) -> str:
     return value
 
 
-def _tag(since: str | None) -> str:
-    return "full" if since is None else re.sub(r"[^A-Za-z0-9]", "-", since)
-
-
-def _write_atomic(path: Path, body: bytes) -> None:
-    # The temporary name sits outside the `whd_*.json.gz` glob, so a load never reads a page that
-    # a killed task left half-written.
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(body)
-    os.replace(temporary, path)
-
-
-def _write_checkpoint(path: Path, offset: int, since: str | None) -> None:
-    written_at = datetime.now(UTC).isoformat(timespec="seconds")
-    body = {"offset": offset, "since": since, "written_at": written_at}
-    _write_atomic(path, json.dumps(body).encode())
-
-
-def resolve_since(state_dir: Path, full: bool, watermark: Callable[[], str | None]) -> str | None:
-    """An interrupted run finishes first: its checkpoint's `since` wins over the watermark.
-
-    Otherwise a partial backfill would already have rows, the watermark would turn the
-    next run incremental, and every older record past the checkpoint would be skipped.
-    """
-    if full:
-        return None
-    checkpoint = state_dir / "whd_checkpoint.json"
-    if checkpoint.exists():
-        return json.loads(checkpoint.read_text()).get("since")
-    return watermark()
-
-
-def run(
+def _run(
     client: httpx.Client,
+    sd: StateDir,
     *,
     api_key: str,
-    state_dir: Path,
     since: str | None,
-    sleep: Callable[[float], None] = time.sleep,
-    # The API rejects responses over 6 MB (HTTP 413); rows are ~2.8 KB, so 1,500 rows is ~4.2 MB.
-    page_size: int = 1_500,
-    page_pause: float = 3.0,
+    offset: int,
+    sleep: Callable[[float], None],
+    page_size: int,
+    page_pause: float,
 ) -> tuple[int, int]:
-    """Fetch every page past `since` into page files; return (pages, rows fetched).
+    """Fetch every page past `since` from `offset` into page files; return (pages, rows fetched).
 
     Nothing is loaded here. The caller loads the pending page files in one pass (ADR 0005).
     """
-    state_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint = state_dir / "whd_checkpoint.json"
-    pages_dir = state_dir / "pages"
-    offset = 0
-    # Only a full backfill resumes at its offset. An incremental offset counts rows in a result
-    # set that shifts as DOL updates cases, so resuming could skip an updated case for good (the
-    # watermark then moves past it). Restarting costs a few pages; staging dedups by case_id.
-    if checkpoint.exists() and since is None:
-        saved = json.loads(checkpoint.read_text())
-        if saved.get("since") is None:
-            offset = saved["offset"]
-            # A durable checkpoint can outlive the data it points into: an incremental run's
-            # offset counts rows past `since`, and that result set shifts as new rows arrive.
-            LOGGER.warning(
-                "resuming at offset %s (since=%s) from a checkpoint written at %s",
-                offset,
-                since or "full",
-                saved.get("written_at", "unknown"),
-            )
-
     pages = rows_fetched = 0
     while True:
         # A run ends on a short page. Any error, a 500 included, raises and keeps the
@@ -188,26 +133,14 @@ def run(
             break
         pages += 1
         rows_fetched += len(data)
-        pages_dir.mkdir(exist_ok=True)
-        # The content hash in the name means a re-fetched identical page keeps its name (COPY's
-        # load history skips it), while changed data gets a new name and always loads.
-        body = gzip.compress(json.dumps(data).encode(), mtime=0)
-        digest = hashlib.sha256(body).hexdigest()[:12]
-        prefix = f"whd_{_tag(since)}_{offset:08d}_"
-        page = pages_dir / f"{prefix}{digest}.json.gz"
-        # Drop older versions of this page, so a later bulk load can never pick up two versions
-        # of one page in a single COPY, where loaded_at ties and the stale row could win.
-        for stale in pages_dir.glob(f"{prefix}*.json.gz"):
-            if stale != page:
-                stale.unlink()
-        _write_atomic(page, body)
+        sd.write_page(since, offset, data)
         offset += len(data)
-        _write_checkpoint(checkpoint, offset, since)
+        sd.advance(offset, since)
         if len(data) < page_size:
             break
         sleep(page_pause)
 
-    checkpoint.unlink(missing_ok=True)
+    sd.finish()
     return pages, rows_fetched
 
 
@@ -234,9 +167,9 @@ class Outcome:
         return self.fetched == 0 and self.loaded == 0
 
 
-def load_pending(warehouse: Warehouse, state_dir: Path) -> tuple[int, int]:
+def load_pending(warehouse: Warehouse, sd: StateDir) -> tuple[int, int]:
     """Load every page file in the state dir that the warehouse lacks; return (files, rows loaded)."""
-    pages = sorted((state_dir / "pages").glob("whd_*.json.gz"))
+    pages = sd.pending()
     try:
         return len(pages), warehouse.load(pages)
     except Exception:
@@ -244,7 +177,7 @@ def load_pending(warehouse: Warehouse, state_dir: Path) -> tuple[int, int]:
             "Loading failed; the %s page files are kept in %s/pages. "
             "Fix the cause, then run `pipeline load`.",
             len(pages),
-            state_dir,
+            sd.path,
         )
         raise
 
@@ -254,24 +187,28 @@ def ingest(
     warehouse: Warehouse,
     *,
     api_key: str,
-    state_dir: Path,
+    state: StateDir,
     full: bool,
     page_pause: float = 3.0,
+    # The API rejects responses over 6 MB (HTTP 413); rows are ~2.8 KB, so 1,500 rows is ~4.2 MB.
+    page_size: int = 1_500,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Outcome:
     """Fetch every record past the watermark into page files, then load them in one pass (ADR 0005).
 
-    An interrupted run finishes first (`resolve_since`). Raises IngestError, after loading
+    An interrupted run finishes first (`StateDir.resume`). Raises IngestError, after loading
     whatever was fetched before the failure, when the API fails or the load_dt filter is broken.
     """
-    since = resolve_since(state_dir, full, warehouse.watermark)
+    since, offset = state.resume(full, warehouse.watermark)
     try:
-        pages, fetched = run(
+        pages, fetched = _run(
             client,
+            state,
             api_key=api_key,
-            state_dir=state_dir,
             since=since,
+            offset=offset,
             sleep=sleep,
+            page_size=page_size,
             page_pause=page_pause,
         )
         if since is not None and fetched == 0:
@@ -284,11 +221,11 @@ def ingest(
                     f"{newest} is past the watermark {since}"
                 )
     except IngestError:
-        _, partial = load_pending(warehouse, state_dir)
+        _, partial = load_pending(warehouse, state)
         LOGGER.error("loaded %s rows fetched before the error", partial)
         raise
     # Every page on disk that the warehouse lacks, including pages from an earlier run that was
     # interrupted. The count can sit below or above `fetched`: COPY skips re-fetched identical
     # pages, and it also loads pages left by earlier runs.
-    _, loaded = load_pending(warehouse, state_dir)
+    _, loaded = load_pending(warehouse, state)
     return Outcome(pages, fetched, loaded, since)
