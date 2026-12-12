@@ -62,7 +62,7 @@ uv run pytest -q                                                                
 |---|---|---|
 | new | main-protection-ruleset.md | `main` takes changes only through a PR with a green `checks` run; a PR whose run never started needs a close and reopen; editing the JSON does not change ruleset 29375764 |
 
-Status: pending
+Status: applied 2026-12-12 (memory note created; one Honcho conclusion)
 
 ## Skill feedback
 | Skill | Repo | What the agent did | What it should have done | Evidence | Issue |
