@@ -20,3 +20,4 @@ Rules from this repo that passed the two-project-or-one-hour test and now live i
 - 2026-11-13 `before a backfill, multiply loads by the minimum billed wake time and compare with the monitor quota` — [m1-thin-slice](2026-11-13-m1-thin-slice.md)
 - 2026-11-20 `before stacking a PR, deleteBranchOnMerge prints true and each base is main before merge` — [whd-weekly-hardening](2026-11-20-whd-weekly-hardening.md)
 - 2026-12-02 `with context-mode active, read files over ~4 KB in slices; a ctx_search pointer is not a result` — [state-dir-and-diagram](2026-12-02-state-dir-and-diagram.md)
+- 2026-12-12 `when the operator reports a step as done, merged or applied, read the live state before the step that depends on it` — [main-ruleset-gate](2026-12-12-main-ruleset-gate.md)
