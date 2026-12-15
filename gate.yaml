@@ -4,16 +4,28 @@
 version: 1
 
 denylist:
+  # Protected names are listed in two forms, because the gate matches the whole repo-relative
+  # path with Python's fnmatch: "**/x" needs a slash before x, so it misses x at the root, and
+  # "x/**" starts at the root, so it misses x in a subfolder. tests/test_gate.py checks both.
+  - ".env"
   - "**/.env"
+  - ".env.*"
   - "**/.env.*"
+  - "secrets/**"
   - "**/secrets/**"
+  - "credentials/**"
   - "**/credentials/**"
+  - "*_key*"
   - "**/*_key*"
+  - "*_secret*"
   - "**/*_secret*"
   - "state/**"            # local ingest checkpoint and API pages: never committed
+  - "*.p8"
   - "**/*.p8"
+  - "*.pem"
   - "**/*.pem"
   - ".terraform/**"
+  - "**/.terraform/**"
   - "*.tfstate*"
   # Privilege-bearing files: a change to any of these always goes to the owner.
   - ".github/workflows/**"
