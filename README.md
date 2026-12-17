@@ -2,11 +2,11 @@
 
 A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) enforcement data. It answers three questions: which industries and states see wage-law violations, how much back pay is owed, and how that changes over time.
 
-**Status: M1 (thin slice) done; M2 (orchestration) in progress.**
-- **Data loaded:** every WHD enforcement case (370,964 cases, FY2005 onward).
+**Status: M1 and M2 done; paused since 2026-12-17.** The Snowflake trial ended in December 2026 and the account is suspended, so the weekly DAG is paused. M3 moves the warehouse to DuckDB on the homelab, with no warehouse bill (ADR 0006).
+- **Data loaded:** every WHD enforcement case (370,964 cases, FY2005 onward), in the now-suspended Snowflake account.
 - **Models:** a deduplicated staging layer and a star schema, 41 dbt tests.
 - **Public output:** one public aggregate and [one chart on Tableau Public](https://public.tableau.com/views/BackwagesowedbyindustryDOLWHD/BackwagesowedbyindustryDOLWHD).
-- **Orchestration:** a weekly Airflow DAG on a homelab Docker host runs the incremental ingest and every dbt model, with alerts on healthchecks.io (`infra/airflow/`).
+- **Orchestration:** a weekly Airflow DAG on a homelab Docker host ran the incremental ingest and every dbt model through 2026-12-14, with alerts on healthchecks.io (`infra/airflow/`). It is paused until M3.
 
 ## Architecture
 
@@ -14,6 +14,8 @@ A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) e
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/architecture-dark.png">
   <img alt="Architecture: the DOL WHD API feeds the pipeline CLI on a homelab Docker host, which writes page files to a state volume and COPYs them into Snowflake RAW; Airflow runs the ingest and, through Cosmos, dbt, which builds the public aggregate; a manual export writes the CSV that is uploaded to Tableau Public. Doppler supplies secrets and Airflow pings healthchecks.io." src="docs/architecture/architecture.png">
 </picture>
+
+The diagram and the flow below show the Snowflake build that ran until the trial ended. M3 replaces Snowflake RAW and `dbt-snowflake` with DuckDB and `dbt-duckdb`; the rest of the path stays (ADR 0006).
 
 Source: `docs/architecture/architecture.src.html`, built with the [stack-diagram](https://github.com/caru-ini/stack-diagram) skill. Icons: svgl, gilbarbara/logos, Lucide, DopplerHQ; brand logos are their owners' trademarks.
 
@@ -36,6 +38,7 @@ Decisions are recorded in `docs/adr/`:
 - **0003:** a thin ingest CLI now, with orchestration in M2.
 - **0004:** a durable state directory (`PIPELINE_STATE_DIR`) for the checkpoint and page files, with one writer at a time.
 - **0005:** ingest loads in one pass; the per-page COPY is gone.
+- **0006:** DuckDB replaces Snowflake after the trial ended (accepted; built in M3).
 
 ## What the data says about itself
 
@@ -46,6 +49,8 @@ Measured on the full load:
 - **Small-cell rule:** a sector × state × year cell with fewer than 3 cases publishes its case count only. 31.4% (6,343 of 20,191) of cells are suppressed.
 
 ## Cost
+
+Measured while the Snowflake trial ran. From M3 the warehouse is DuckDB on the homelab, so there is no warehouse bill (ADR 0006).
 
 Snowflake Standard on AWS us-east-1, at $2.00 per credit, with an XS warehouse that suspends after 60 seconds.
 
@@ -64,7 +69,7 @@ Loading a backfill one page per COPY kept the warehouse awake about a third of t
 Prerequisites:
 - [uv](https://docs.astral.sh/uv/) (Python 3.13 is pinned in `.python-version`).
 - A free DOL API key from the [DOL Open Data Portal](https://dataportal.dol.gov/).
-- A Snowflake account. Run `infra/snowflake/bootstrap.sql` once as ACCOUNTADMIN; it is idempotent.
+- A Snowflake account, until M3 replaces it with DuckDB (ADR 0006). Run `infra/snowflake/bootstrap.sql` once as ACCOUNTADMIN; it is idempotent.
 - Runtime variables, injected by a secrets manager: `DOL_API_KEY`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PRIVATE_KEY` (PKCS#8 PEM).
 
 ```
@@ -91,16 +96,22 @@ doppler run -p data-projects -c prd -- uv run pipeline export   # rows=… path=
 
 Then replace the data source in Tableau Public's web editor with that file, and check that the status bar shows more than 0 marks before Publish. The export refuses to write (exit 5) if any cell breaks the small-cell rule, and a failed run leaves the previous file in place.
 
+M3 removes the hand upload: the export writes the same checked aggregate to a Google Sheet, and Tableau Public refreshes from it (ADR 0006).
+
 ## Milestones
 
 | Milestone | Scope | Status |
 |---|---|---|
 | M1 | One source, then warehouse raw, then dbt staging and marts with tests and docs, then one chart. Runs locally. | done |
-| M2 | Orchestration with Airflow 3 and Cosmos on the homelab: a weekly DAG over `pipeline ingest` and the dbt models (`infra/airflow/`). | in progress |
-| M3 | Terraform, CI with Snowflake auth, the S3 landing zone, least-privilege roles, a network policy. | |
-| M4 | The public layer: the export, Tableau Public, the dbt docs site. | |
+| M2 | Orchestration with Airflow 3 and Cosmos on the homelab: a weekly DAG over `pipeline ingest` and the dbt models (`infra/airflow/`). | done; paused since 2026-12-17 |
+| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW reloaded from the page files, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | next |
+| M4 | Kubernetes: k3s on a Proxmox VM built by Terraform, Airflow's Helm chart, Argo CD, and External Secrets from Doppler. | |
+| M5 | Supply chain: the image on GHCR, a Trivy scan, a cosign signature, and a kind smoke test in CI. | |
+| M6 | Metrics (Prometheus, Grafana), and an overlay for a managed cluster, S3 and a company warehouse. | |
 
-Parked until M4 is done: a second source, BLS QCEW, joined through a ZIP-to-county crosswalk.
+The export and the Tableau chart shipped with M1 and M2; the dbt docs site, once planned with them, is still open. The old M3 (Snowflake auth in CI, an S3 landing zone, least-privilege roles, a network policy) was dropped with Snowflake.
+
+Parked until M3 is done: a second source, BLS QCEW, joined through a ZIP-to-county crosswalk.
 
 ## Secrets
 
