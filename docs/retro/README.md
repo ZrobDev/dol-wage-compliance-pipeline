@@ -3,6 +3,7 @@
 One file per session, newest first, written by the `retro` skill and committed by the operator. Each retro carries its own verification loop and owed actions; read the newest one first.
 
 ## Index
+- 2026-12-17 [m3-duckdb-live](2026-12-17-m3-duckdb-live.md) — docs/m3-duckdb-live, 00fe117..b80d566 (#44–#48) — a one-page smoke passed and the full-load dbt build failed three ways; build on full-size data before docs say it works
 - 2026-12-15 [gate-root-and-nested-paths](2026-12-15-gate-root-and-nested-paths.md) — fix/gate-root-and-nested-paths, 538e7d1..00fe117 (#40–#42) — `**/x` in `gate.yaml` misses the root and `x/**` misses subfolders; list both forms and test both
 - 2026-12-12 [main-ruleset-gate](2026-12-12-main-ruleset-gate.md) — main, ba990db..538e7d1 (#36–#39) — "applied" was reported before the ruleset existed; read the live state first
 - 2026-12-02 [retro-apply-and-graduation](2026-12-02-retro-apply-and-graduation.md) — main via #35, c3572bd..ba990db — a substring edit hit a table row quoting `Status: pending`; match whole lines
