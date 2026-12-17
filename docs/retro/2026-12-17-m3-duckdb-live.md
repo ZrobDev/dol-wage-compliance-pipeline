@@ -10,7 +10,7 @@
 - #45 feat(warehouse): DuckDB replaces Snowflake in the live path — merged — live on the Airflow host via #47's deploy
 - #46 docs: DuckDB file lives in the state directory — merged — docs only
 - #47 fix(dbt): full-load dbt build on DuckDB fits the 1GB limit — merged — live on the Airflow host at 46cf225 (deploy.sh "deploy: ok", checkout and image label both 46cf225)
-- #48 docs: M3 DuckDB live; weekly poll explained by DOL's cadence — merged — not deployed; it changes comments in `airflow/dags/whd_weekly.py`, an image path (see Owed)
+- #48 docs: M3 DuckDB live; weekly poll explained by DOL's cadence — merged — live on the Airflow host at b80d566 (deploy.sh "deploy: ok"; checkout and image label both b80d566; `whd_weekly` still unpaused)
 - Host data: full backfill 2026-12-17, 248 pages, 370,964 rows; full `dbt build` PASS=49 WARN=2 ERROR=0; parity with the Snowflake full load MATCH on all five README figures
 - `whd_weekly` unpaused 2026-12-17 (`airflow dags list`: `is_paused` False); first DuckDB run 2026-12-21 06:00 UTC
 
@@ -27,7 +27,7 @@
 
 ## Owed
 - [ ] operator: land this retro through a PR — `main` refuses direct pushes.
-- [ ] operator or agent on request: redeploy the Airflow host to `b80d566` (`deploy.sh`) **before 2026-12-21 06:00 UTC** — #48 changed `airflow/dags/whd_weekly.py`, so `whd-drift` pings `/fail` on Monday otherwise.
+- [x] redeploy the Airflow host to `b80d566` before 2026-12-21 06:00 UTC — done 2026-12-17; checkout and image label read b80d566, so `whd-drift` has no image-path drift to report.
 - [ ] operator: after 2026-12-21 06:00 UTC, read the run with `airflow dags list-runs whd_weekly -o json` and the `whd-weekly` / `whd-drift` checks through the read-only API key — expect ingest skipped (exit 99), dbt skipped, both checks resumed.
 - [ ] operator, optional: `git branch -d docs/status-snowflake-trial-ended feat/m3-duckdb-warehouse docs/m3-duckdb fix/dbt-duckdb-temp-directory docs/m3-duckdb-live` — merged local branches.
 - [ ] operator, optional: delete the run logs `/root/dbt-*.log` and `/root/whd-backfill.log` in the Airflow container host.
@@ -89,7 +89,7 @@ Status: none
 
 ## Next session
 1. `/retro apply` (memory proposals and one graduation candidate pending)
-2. Redeploy the Airflow host to `b80d566` before 2026-12-21 06:00 UTC (Owed), then read Monday's run
+2. Read Monday's (2026-12-21) `whd_weekly` run and both healthchecks (Owed)
 3. PR B: delete the Snowflake adapter, `dbt-snowflake`, `infra/snowflake/`, compose `SNOWFLAKE_*`, CI placeholders, AGENTS.md's per-page COPY rule
 
 Suggested skills: retro, loop-constraints
