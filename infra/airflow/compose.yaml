@@ -2,8 +2,7 @@
 # Run from infra/airflow with the secrets in the environment, e.g.:
 #   doppler run -p data-projects -c prd -- docker compose up -d
 # Every secret is a Compose secret mounted at /run/secrets/<name>, never an env var
-# (tests/test_compose_secrets.py enforces it). SNOWFLAKE_ACCOUNT and SNOWFLAKE_USER are
-# identifiers, not credentials, and are passed as plain config.
+# (tests/test_compose_secrets.py enforces it).
 # Nothing listens beyond 127.0.0.1; reach the UI with an SSH tunnel.
 
 # A fixed project name, so container names do not depend on the checkout's folder name.
@@ -92,15 +91,12 @@ services:
       <<: *airflow-env
       # A literal, never ${...}: an unset variable must not turn into an empty path.
       PIPELINE_STATE_DIR: /var/lib/pipeline/state
-      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:?set SNOWFLAKE_ACCOUNT}
-      SNOWFLAKE_USER: ${SNOWFLAKE_USER:?set SNOWFLAKE_USER}
     secrets:
       - postgres_password
       - airflow_fernet_key
       - airflow_jwt_secret
       - airflow_api_secret_key
       - dol_api_key
-      - snowflake_private_key
       - whd_ping_base
     volumes:
       - logs:/opt/airflow/logs
@@ -135,8 +131,6 @@ secrets:
     environment: AIRFLOW_API_SECRET_KEY
   dol_api_key:
     environment: DOL_API_KEY
-  snowflake_private_key:
-    environment: SNOWFLAKE_PRIVATE_KEY
   # healthchecks.io ping base, https://hc-ping.com/<ping-key>: it lets anyone ping these checks.
   whd_ping_base:
     environment: WHD_PING_BASE

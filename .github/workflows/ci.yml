@@ -38,10 +38,6 @@ jobs:
         run: uv run pytest -q
 
       - name: dbt parse (no warehouse connection)
-        env:
-          SNOWFLAKE_ACCOUNT: ci-placeholder
-          SNOWFLAKE_USER: ci-placeholder
-          SNOWFLAKE_PRIVATE_KEY: ci-placeholder
         run: uv run dbt parse --project-dir dbt --profiles-dir dbt
 
       - name: Secret scan
