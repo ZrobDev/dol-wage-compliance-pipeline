@@ -2,11 +2,9 @@ version: 2
 
 sources:
   - name: whd
-    database: WHD
-    schema: RAW
+    schema: raw
     tables:
       - name: whd_enforcement
-        identifier: WHD_ENFORCEMENT
         description: Raw DOL Wage and Hour Division enforcement API records and load metadata.
         config:
           loaded_at_field: loaded_at
@@ -15,7 +13,7 @@ sources:
             error_after: {count: 200, period: day}
         columns:
           - name: payload
-            description: One enforcement API record stored as a VARIANT value.
+            description: One enforcement API record stored as a JSON value.
           - name: source_file
             description: Name of the source file containing the record.
           - name: file_row

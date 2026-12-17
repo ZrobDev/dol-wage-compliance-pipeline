@@ -1,11 +1,12 @@
 import csv
 from decimal import Decimal
 
+import duckdb
 import pytest
 
-from pipeline import cli, state, warehouse
+from pipeline import cli, state
 from pipeline.export import EXIT_UNSAFE
-from pipeline.state import EXIT_LOCKED
+from pipeline.state import EXIT_LOCKED, StateDir
 
 HEADER = [
     "sector_code",
@@ -23,13 +24,21 @@ SMALL = ("44-45", "Retail Trade", "PA", 1984, 1, True, None, None, None, None)
 BIG = ("23", "Construction, Inc. & Sons", "TX", 2020, 7, False, 12, 30, Decimal("1234.56"), 0)
 
 
-def fake_warehouse(monkeypatch, rows):
-    class FakeConn:
-        def close(self):
-            pass
-
-    monkeypatch.setattr(warehouse, "connect", lambda: FakeConn())
-    monkeypatch.setattr(warehouse, "fetch_aggregate", lambda conn: (HEADER, rows))
+# The mart's column types as dbt builds them on DuckDB: sums of DECIMAL(18, 2) are DECIMAL(38, 2).
+def seed_mart(tmp_path, rows):
+    """Build marts.agg_industry_state_year in the state dir's real DuckDB file."""
+    types = ["VARCHAR", "VARCHAR", "VARCHAR", "INTEGER", "BIGINT", "BOOLEAN", "BIGINT", "BIGINT"]
+    types += ["DECIMAL(38, 2)", "DECIMAL(38, 2)"]
+    path = StateDir(tmp_path).warehouse
+    path.parent.mkdir(parents=True)
+    with duckdb.connect(str(path)) as conn:
+        conn.execute("CREATE SCHEMA marts")
+        columns = ", ".join(f"{name} {kind}" for name, kind in zip(HEADER, types, strict=True))
+        conn.execute(f"CREATE TABLE marts.agg_industry_state_year ({columns})")
+        conn.executemany(
+            f"INSERT INTO marts.agg_industry_state_year VALUES ({', '.join('?' * len(HEADER))})",
+            rows,
+        )
 
 
 def out(tmp_path):
@@ -37,12 +46,12 @@ def out(tmp_path):
 
 
 def test_export_writes_the_chart_csv_with_small_cells_blank(tmp_path, monkeypatch):
-    fake_warehouse(monkeypatch, [SMALL, BIG])
+    seed_mart(tmp_path, [SMALL, BIG])
     assert cli.main(["export", "--state-dir", str(tmp_path)]) == 0
     with out(tmp_path).open(newline="") as handle:
         assert list(csv.reader(handle)) == [
             HEADER,
-            ["44-45", "Retail Trade", "PA", "1984", "1", "True", "", "", "", ""],
+            # Publish order: sector_code, state_code, fiscal_year (warehouse.DuckDB.aggregate).
             [
                 "23",
                 "Construction, Inc. & Sons",
@@ -53,8 +62,9 @@ def test_export_writes_the_chart_csv_with_small_cells_blank(tmp_path, monkeypatc
                 "12",
                 "30",
                 "1234.56",
-                "0",
+                "0.00",
             ],
+            ["44-45", "Retail Trade", "PA", "1984", "1", "True", "", "", "", ""],
         ]
 
 
@@ -85,7 +95,7 @@ BIG_SUPPRESSED = ("23", "Construction", "TX", 2020, 7, True, None, None, None, N
 def test_export_refuses_a_row_that_breaks_the_small_cell_rule(tmp_path, monkeypatch, capsys, bad):
     out(tmp_path).parent.mkdir()
     out(tmp_path).write_text("previous export\n")
-    fake_warehouse(monkeypatch, [BIG, bad])
+    seed_mart(tmp_path, [BIG, bad])
     assert cli.main(["export", "--state-dir", str(tmp_path)]) == EXIT_UNSAFE
     assert "export refused" in capsys.readouterr().err
     assert out(tmp_path).read_text() == "previous export\n"
@@ -94,7 +104,7 @@ def test_export_refuses_a_row_that_breaks_the_small_cell_rule(tmp_path, monkeypa
 
 def test_export_exits_locked_before_connecting(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        cli.warehouse, "connect", lambda: pytest.fail("connected while the lock was held")
+        cli.warehouse, "DuckDB", lambda path: pytest.fail("opened the warehouse while locked")
     )
     with state.open(tmp_path):
         assert cli.main(["export", "--state-dir", str(tmp_path)]) == EXIT_LOCKED

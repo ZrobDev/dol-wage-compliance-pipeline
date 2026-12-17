@@ -41,8 +41,8 @@ select
     fiscal_year,
     cases,
     cases < 3 as is_suppressed,
-    iff(is_suppressed, null, case_violations) as case_violations,
-    iff(is_suppressed, null, employees_due_back_wages) as employees_due_back_wages,
-    iff(is_suppressed, null, back_wages_agreed) as back_wages_agreed,
-    iff(is_suppressed, null, cmp_assessed) as cmp_assessed
+    case when is_suppressed then null else case_violations end as case_violations,
+    case when is_suppressed then null else employees_due_back_wages end as employees_due_back_wages,
+    case when is_suppressed then null else back_wages_agreed end as back_wages_agreed,
+    case when is_suppressed then null else cmp_assessed end as cmp_assessed
 from cells

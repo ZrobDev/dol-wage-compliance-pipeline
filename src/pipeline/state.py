@@ -185,6 +185,11 @@ class StateDir:
         """The run reached the end of the data: nothing is left to resume."""
         self._checkpoint.unlink(missing_ok=True)
 
+    @property
+    def warehouse(self) -> Path:
+        """The DuckDB file (ADR 0006). It sits on the same durable volume as the page files."""
+        return self.path / "warehouse" / "whd.duckdb"
+
     def pending(self) -> list[Path]:
         """Every page file on disk, sorted; the warehouse skips those it has already loaded."""
         return sorted((self.path / PAGES).glob(PAGE_GLOB))

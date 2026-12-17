@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 from pipeline import state, warehouse
-from pipeline.export import ExportError, check_small_cells, write_csv
+from pipeline.export import ExportError, export
 from pipeline.ingest import IngestError, ingest, load_pending
 from pipeline.secrets import secret
 from pipeline.state import StateDirError
@@ -46,7 +46,7 @@ def main(argv=None) -> int:
         "scheduler can skip what follows; default: exit 0",
     )
     load = subcommands.add_parser(
-        "load", help="load every page file in the state dir that Snowflake has not loaded yet"
+        "load", help="load every page file in the state dir that the warehouse has not loaded yet"
     )
     load.add_argument(
         "--state-dir",
@@ -76,34 +76,26 @@ def main(argv=None) -> int:
 
 
 def _dispatch(args: argparse.Namespace, sd: state.StateDir) -> int:
+    # The adapter opens the file for each call and closes it again (ADR 0006).
+    store = warehouse.DuckDB(sd.warehouse)
+
     if args.command == "export":
-        conn = warehouse.connect()
-        try:
-            header, rows = warehouse.fetch_aggregate(conn)
-        finally:
-            conn.close()
-        check_small_cells(header, rows)
         path = sd.path / "exports" / "agg_industry_state_year.csv"
-        write_csv(header, rows, path)
-        print(f"rows={len(rows)} path={path}")
+        rows = export(store, path)
+        print(f"rows={rows} path={path}")
         return 0
 
     if args.command == "load":
-        conn = warehouse.connect()
-        try:
-            files, loaded = load_pending(warehouse.Snowflake(conn), sd)
-        finally:
-            conn.close()
+        files, loaded = load_pending(store, sd)
         print(f"files={files} newly_loaded_rows={loaded}")
         return 0
 
     api_key = secret("DOL_API_KEY")
-    conn = warehouse.connect()
     try:
         with httpx.Client(timeout=120) as client:
             outcome = ingest(
                 client,
-                warehouse.Snowflake(conn),
+                store,
                 api_key=api_key,
                 state=sd,
                 full=args.full,
@@ -112,8 +104,6 @@ def _dispatch(args: argparse.Namespace, sd: state.StateDir) -> int:
     except IngestError as error:
         print(error, file=sys.stderr)
         return 2
-    finally:
-        conn.close()
 
     # whd_weekly's ping_ok sends this last stdout line (the BashOperator's XCom) as the ping body.
     print(

@@ -2,12 +2,8 @@
 {% set last_day = modules.datetime.date(2030, 12, 31) %}
 
 with date_spine as (
-    select dateadd(
-        day,
-        row_number() over (order by seq4()) - 1,
-        '{{ first_day }}'::date
-    ) as date_day
-    from table(generator(rowcount => {{ (last_day - first_day).days + 1 }}))
+    select cast(generate_series as date) as date_day
+    from generate_series(date '{{ first_day }}', date '{{ last_day }}', interval 1 day)
 )
 
 select

@@ -12,7 +12,7 @@ models:
       - name: load_dt
         description: Source load timestamp of the surviving record.
       - name: loaded_at
-        description: When the record landed in Snowflake.
+        description: When the record landed in RAW.
       - name: source_file
         description: Stage file the surviving record came from.
   - name: stg_whd__cases
@@ -62,7 +62,7 @@ models:
       - name: load_dt
         description: Source timestamp for the record version.
       - name: loaded_at
-        description: Timestamp when the raw record entered Snowflake.
+        description: Timestamp when the raw record entered RAW.
       - name: source_file
         description: Source file that supplied the winning record.
 

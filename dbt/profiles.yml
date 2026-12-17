@@ -1,26 +1,18 @@
 whd:
   target: dev
   outputs:
-    dev:
-      type: snowflake
-      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
-      user: "{{ env_var('SNOWFLAKE_USER') }}"
-      private_key: "{{ env_var('SNOWFLAKE_PRIVATE_KEY') }}"
-      role: WHD_PIPELINE
-      warehouse: WHD_WH
-      database: WHD
+    # DuckDB since the Snowflake trial ended (ADR 0006). The file lives in the state directory,
+    # next to the page files; ./state on the laptop, the mounted volume under Airflow. The
+    # pipeline CLI opens the same file (StateDir.warehouse).
+    dev: &duckdb
+      type: duckdb
+      path: "{{ env_var('PIPELINE_STATE_DIR', 'state') }}/warehouse/whd.duckdb"
       schema: STAGING
-      threads: 4
-      query_tag: dbt
-    # Airflow on the homelab: the key is a Compose secret file, never an env var (infra/airflow).
-    homelab:
-      type: snowflake
-      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
-      user: "{{ env_var('SNOWFLAKE_USER') }}"
-      private_key_path: /run/secrets/snowflake_private_key
-      role: WHD_PIPELINE
-      warehouse: WHD_WH
-      database: WHD
-      schema: STAGING
-      threads: 4
-      query_tag: dbt-airflow
+      # One writer per file: dbt runs one thread, and the DAG one task at a time.
+      threads: 1
+      settings:
+        # The same limit as warehouse.DuckDB: spill to disk instead of sizing to the host's RAM.
+        memory_limit: 1GB
+        temp_directory: "{{ env_var('PIPELINE_STATE_DIR', 'state') }}/warehouse/tmp"
+    # Airflow on the homelab names this target; PIPELINE_STATE_DIR is the mounted volume there.
+    homelab: *duckdb

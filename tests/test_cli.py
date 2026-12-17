@@ -3,7 +3,7 @@ ingest interface in test_ingest.py."""
 
 import pytest
 
-from pipeline import cli, warehouse
+from pipeline import cli
 from pipeline.ingest import IngestError, Outcome
 
 WATERMARK = "2026-11-03T00:18:04"
@@ -12,16 +12,11 @@ WATERMARK = "2026-11-03T00:18:04"
 def fake_ingest(monkeypatch, result):
     monkeypatch.setenv("DOL_API_KEY", "TESTKEY-not-real-123")
 
-    class FakeConn:
-        def close(self):
-            pass
-
     def ingest(client, store, **kwargs):
         if isinstance(result, Exception):
             raise result
         return result
 
-    monkeypatch.setattr(warehouse, "connect", lambda: FakeConn())
     monkeypatch.setattr(cli, "ingest", ingest)
 
 
