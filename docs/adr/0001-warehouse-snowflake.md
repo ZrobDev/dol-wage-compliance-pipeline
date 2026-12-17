@@ -1,6 +1,6 @@
 # 0001: Snowflake as the warehouse, loaded through an internal stage
 
-- Status: accepted
+- Status: superseded by ADR 0006 (2026-12-17)
 - Date: 2026-11-12
 
 ## Context
