@@ -16,7 +16,7 @@ _Avoid_: batch, chunk
 The page files in the state directory that the warehouse has not loaded yet, including any left behind by an earlier, interrupted run.
 
 **State directory**:
-The one durable place that holds the checkpoint and the page files for a pipeline.
+The one durable place that holds the checkpoint, the page files and the warehouse file (`warehouse/whd.duckdb`) for a pipeline.
 _Avoid_: cache, work dir
 
 **Checkpoint**:
