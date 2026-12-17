@@ -14,7 +14,6 @@ from pipeline.state import StateDirError
 
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO)
-    logging.getLogger("snowflake.connector").setLevel(logging.WARNING)
 
     parser = argparse.ArgumentParser()
     subcommands = parser.add_subparsers(dest="command", required=True)

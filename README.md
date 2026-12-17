@@ -104,7 +104,7 @@ M3 removes the hand upload: the export writes the same checked aggregate to a Go
 |---|---|---|
 | M1 | One source, then warehouse raw, then dbt staging and marts with tests and docs, then one chart. Runs locally. | done |
 | M2 | Orchestration with Airflow 3 and Cosmos on the homelab: a weekly DAG over `pipeline ingest` and the dbt models (`infra/airflow/`). | done |
-| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW rebuilt by a full API backfill, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | in progress: DuckDB live since 2026-12-17; next, delete the Snowflake code, then the Google Sheet export |
+| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW rebuilt by a full API backfill, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | in progress: DuckDB live since 2026-12-17 and the Snowflake code deleted; next, the Google Sheet export |
 | M4 | Kubernetes: k3s on a Proxmox VM built by Terraform, Airflow's Helm chart, Argo CD, and External Secrets from Doppler. | |
 | M5 | Supply chain: the image on GHCR, a Trivy scan, a cosign signature, and a kind smoke test in CI. | |
 | M6 | Metrics (Prometheus, Grafana), and an overlay for a managed cluster, S3 and a company warehouse. | |

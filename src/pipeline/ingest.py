@@ -145,7 +145,7 @@ def _run(
 
 
 class Warehouse(Protocol):
-    """The seam to the warehouse: Snowflake in production (`warehouse.Snowflake`), in memory in tests."""
+    """The seam to the warehouse: DuckDB in production (`warehouse.DuckDB`), in memory in tests."""
 
     def watermark(self) -> str | None: ...
 

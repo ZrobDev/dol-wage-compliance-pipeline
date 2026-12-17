@@ -20,11 +20,10 @@ EXPECTED = {
     "airflow_jwt_secret": {"airflow-scheduler", "airflow-apiserver"},
     "airflow_api_secret_key": {"airflow-apiserver"},
     "dol_api_key": {"airflow-scheduler"},
-    "snowflake_private_key": {"airflow-scheduler"},
     "whd_ping_base": {"airflow-scheduler"},
 }
 
-PIPELINE_ONLY = ("dol_api_key", "snowflake_private_key", "whd_ping_base")
+PIPELINE_ONLY = ("dol_api_key", "whd_ping_base")
 
 
 def check(text: str) -> list[str]:
@@ -91,10 +90,10 @@ def test_compose_file_passes_the_secrets_guard():
         ("      - whd_ping_base\n", "", "not granted secret whd_ping_base"),
         (
             "  secrets: &airflow-secrets\n    - postgres_password\n",
-            "  secrets: &airflow-secrets\n    - postgres_password\n    - snowflake_private_key\n",
-            "snowflake_private_key is granted to",
+            "  secrets: &airflow-secrets\n    - postgres_password\n    - dol_api_key\n",
+            "dol_api_key is granted to",
         ),
-        ("    environment: SNOWFLAKE_PRIVATE_KEY\n", "    file: ./key\n", "no top-level"),
+        ("    environment: DOL_API_KEY\n", "    file: ./key\n", "no top-level"),
         (
             "          create_host_path: false\n",
             "          create_host_path: true\n",

@@ -27,9 +27,8 @@ ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/pipe
 RUN uv sync --frozen --no-dev --python /usr/python/bin/python3.13
 
 # Cosmos reads a prebuilt manifest (LoadMode.DBT_MANIFEST; dbt ls timed out the DAG parse in E3).
-# dbt parse opens no connection; the placeholders only satisfy env_var() in profiles.yml.
-RUN SNOWFLAKE_ACCOUNT=build-placeholder SNOWFLAKE_USER=build-placeholder \
-    .venv/bin/dbt parse --project-dir dbt --profiles-dir dbt --target homelab \
+# dbt parse opens no connection and needs no env: profiles.yml defaults the DuckDB path.
+RUN .venv/bin/dbt parse --project-dir dbt --profiles-dir dbt --target homelab \
     && test -s dbt/target/manifest.json
 
 COPY --chown=airflow:0 airflow/dags/ /opt/airflow/dags/

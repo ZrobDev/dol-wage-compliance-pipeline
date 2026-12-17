@@ -26,12 +26,9 @@ Every secret is a Compose secret at `/run/secrets/<name>`, sourced from an env v
 | `airflow_jwt_secret` | `AIRFLOW_JWT_SECRET` | `openssl rand -hex 32` |
 | `airflow_api_secret_key` | `AIRFLOW_API_SECRET_KEY` | `openssl rand -hex 32` |
 | `dol_api_key` | `DOL_API_KEY` | already in Doppler |
-| `snowflake_private_key` | `SNOWFLAKE_PRIVATE_KEY` | already in Doppler (PKCS#8 PEM; dbt reads it with `private_key_path`) |
 | `whd_ping_base` | `WHD_PING_BASE` | `https://hc-ping.com/<ping-key>` from the healthchecks.io project ([Alerts](#alerts)). It is the only thing needed to ping the checks, so treat it as a secret |
 
 Generated values go straight from `openssl` into Doppler over stdin and are never printed, for example `openssl rand -hex 32 | doppler secrets set AIRFLOW_JWT_SECRET -p data-projects -c prd`.
-
-`SNOWFLAKE_ACCOUNT` and `SNOWFLAKE_USER` are identifiers, not credentials, and are passed to the scheduler as plain config.
 
 **Fail closed:**
 - An unset source var stops compose from starting.
