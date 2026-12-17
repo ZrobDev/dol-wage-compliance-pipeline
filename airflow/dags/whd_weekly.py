@@ -25,6 +25,10 @@ with DAG(
     catchup=False,
     # One run at a time; the state-dir lock would refuse a second ingest anyway (exit 3).
     max_active_runs=1,
+    # One task at a time: DuckDB allows one read-write process per file, and Cosmos runs every
+    # dbt node as its own process, so two independent models at once would fail on the file
+    # lock (ADR 0006).
+    max_active_tasks=1,
     default_args={"retries": 2, "retry_delay": timedelta(minutes=20)},
     tags=["whd"],
 ):

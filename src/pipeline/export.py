@@ -41,3 +41,14 @@ def write_csv(header: list[str], rows: list[tuple], path: Path) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def export(source, path: Path) -> int:
+    """Read the aggregate, check every small cell, then write the CSV; the only way to write it.
+
+    `source` is the warehouse adapter (`warehouse.DuckDB`). Return the number of rows written.
+    """
+    header, rows = source.aggregate()
+    check_small_cells(header, rows)
+    write_csv(header, rows, path)
+    return len(rows)

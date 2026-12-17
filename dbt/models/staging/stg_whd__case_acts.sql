@@ -38,10 +38,10 @@ unpivoted as (
         case_id,
         '{{ item['act'] }}' as act,
         {% if item['act'].startswith('flsa') %}'FLSA'{% else %}'{{ item['act'].upper() }}'{% endif %} as act_family,
-        try_to_number(payload:{{ item['violations'] }}::string) as violations,
-        {% if item['back_wages'] %}try_to_decimal(payload:{{ item['back_wages'] }}::string, 18, 2){% else %}null::decimal(18, 2){% endif %} as back_wages_agreed,
-        {% if item['employees'] %}try_to_number(payload:{{ item['employees'] }}::string){% else %}null::number{% endif %} as employees_due_back_wages,
-        {% if item['cmp'] %}try_to_decimal(payload:{{ item['cmp'] }}::string, 18, 2){% else %}null::decimal(18, 2){% endif %} as cmp_assessed
+        try_cast(json_extract_string(payload, '{{ item['violations'] }}') as bigint) as violations,
+        {% if item['back_wages'] %}try_cast(json_extract_string(payload, '{{ item['back_wages'] }}') as decimal(18, 2)){% else %}null::decimal(18, 2){% endif %} as back_wages_agreed,
+        {% if item['employees'] %}try_cast(json_extract_string(payload, '{{ item['employees'] }}') as bigint){% else %}null::bigint{% endif %} as employees_due_back_wages,
+        {% if item['cmp'] %}try_cast(json_extract_string(payload, '{{ item['cmp'] }}') as decimal(18, 2)){% else %}null::decimal(18, 2){% endif %} as cmp_assessed
     from deduplicated
     {% if not loop.last %}union all{% endif %}
     {% endfor %}

@@ -129,11 +129,17 @@ def test_cli_exits_with_bad_state_dir_code_and_touches_nothing(tmp_path, monkeyp
 
 def test_cli_exits_with_locked_code_before_connecting(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        cli.warehouse, "connect", lambda: pytest.fail("connected while the lock was held")
+        cli.warehouse, "DuckDB", lambda path: pytest.fail("opened the warehouse while locked")
     )
     with state.open(tmp_path):
         # flock locks belong to the open file, so a second open in this process conflicts.
         assert cli.main(["load", "--state-dir", str(tmp_path)]) == EXIT_LOCKED
+
+
+def test_warehouse_file_sits_on_the_state_volume_outside_the_page_glob(tmp_path):
+    sd = StateDir(tmp_path)
+    assert sd.warehouse == tmp_path / "warehouse" / "whd.duckdb"
+    assert sd.warehouse not in sd.pending()
 
 
 def test_lock_file_is_outside_the_page_glob(tmp_path):
