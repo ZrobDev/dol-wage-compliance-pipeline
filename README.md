@@ -2,11 +2,11 @@
 
 A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) enforcement data. It answers three questions: which industries and states see wage-law violations, how much back pay is owed, and how that changes over time.
 
-**Status: M1 and M2 done; paused since 2026-12-17.** The Snowflake trial ended in December 2026 and the account is suspended, so the weekly DAG is paused. M3 moves the warehouse to DuckDB on the homelab, with no warehouse bill (ADR 0006): the code runs on DuckDB since #45, and the host follows after a parity check against the full-load numbers below.
-- **Data loaded:** every WHD enforcement case (370,964 cases, FY2005 onward), in the now-suspended Snowflake account.
+**Status: M1 and M2 done; M3 in progress.** The Snowflake trial ended in December 2026 and the account is suspended. Since 2026-12-17 the warehouse is DuckDB on the homelab, with no warehouse bill (ADR 0006): a full API backfill rebuilt RAW, and the full-load numbers below matched exactly.
+- **Data loaded:** every WHD enforcement case (370,964 cases, FY2005 onward), in DuckDB on the homelab.
 - **Models:** a deduplicated staging layer and a star schema, 41 dbt tests.
 - **Public output:** one public aggregate and [one chart on Tableau Public](https://public.tableau.com/views/BackwagesowedbyindustryDOLWHD/BackwagesowedbyindustryDOLWHD).
-- **Orchestration:** a weekly Airflow DAG on a homelab Docker host ran the incremental ingest and every dbt model through 2026-12-14, with alerts on healthchecks.io (`infra/airflow/`). It is paused until M3.
+- **Orchestration:** a weekly Airflow DAG on a homelab Docker host runs the incremental ingest and every dbt model, with alerts on healthchecks.io (`infra/airflow/`). It ran on Snowflake through 2026-12-14 and on DuckDB from 2026-12-17.
 
 ## Architecture
 
@@ -103,8 +103,8 @@ M3 removes the hand upload: the export writes the same checked aggregate to a Go
 | Milestone | Scope | Status |
 |---|---|---|
 | M1 | One source, then warehouse raw, then dbt staging and marts with tests and docs, then one chart. Runs locally. | done |
-| M2 | Orchestration with Airflow 3 and Cosmos on the homelab: a weekly DAG over `pipeline ingest` and the dbt models (`infra/airflow/`). | done; paused since 2026-12-17 |
-| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW reloaded from the page files, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | next |
+| M2 | Orchestration with Airflow 3 and Cosmos on the homelab: a weekly DAG over `pipeline ingest` and the dbt models (`infra/airflow/`). | done |
+| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW rebuilt by a full API backfill, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | in progress: DuckDB live since 2026-12-17; next, delete the Snowflake code, then the Google Sheet export |
 | M4 | Kubernetes: k3s on a Proxmox VM built by Terraform, Airflow's Helm chart, Argo CD, and External Secrets from Doppler. | |
 | M5 | Supply chain: the image on GHCR, a Trivy scan, a cosign signature, and a kind smoke test in CI. | |
 | M6 | Metrics (Prometheus, Grafana), and an overlay for a managed cluster, S3 and a company warehouse. | |

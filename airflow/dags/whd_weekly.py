@@ -18,8 +18,9 @@ DBT = f"{PIPELINE}/dbt"
 
 with DAG(
     dag_id="whd_weekly",
-    # Weekly, not daily, under the 2-credit monthly cap. Measured cost and how to read it:
-    # infra/airflow/README.md, Deploy.
+    # A weekly poll: DOL loads about quarterly at no fixed date, so no calendar matches it. A
+    # quiet week costs ~2 API requests and skips dbt, and a weekly ping keeps the whd-weekly
+    # dead-man check sharp. infra/airflow/README.md, Deploy.
     schedule="0 6 * * 1",
     start_date=datetime(2026, 11, 16),
     catchup=False,
@@ -34,11 +35,11 @@ with DAG(
 ):
     ingest = BashOperator(
         task_id="ingest",
-        # Ingest loads every page in one COPY at the end (ADR 0005). The state dir comes from
+        # Ingest loads every page in one pass at the end (ADR 0005). The state dir comes from
         # PIPELINE_STATE_DIR, never --state-dir: the flag would create a missing mount.
         bash_command=f"{PIPELINE}/.venv/bin/pipeline ingest --empty-exit-code 99",
         # A quiet week (DOL loads about quarterly, so most weeks) skips ingest, and with it
-        # every dbt task: rebuilding unchanged models only spends warehouse credits.
+        # every dbt task: rebuilding unchanged models only costs ~20 minutes of DuckDB.
         skip_on_exit_code=99,
         # One retry layer: fetch_page already retries 429, 502-504 and transport errors for
         # ~50 min. This retry is for a task that was killed, not for the API.
