@@ -18,7 +18,7 @@ The source is small (about 370,000 cases, loaded about quarterly), so it doesn't
 ## Decision
 
 - **Warehouse: DuckDB.** It is one database file on a durable volume on the homelab host, never in a container's writable layer (the same rule as ADR 0004).
-  - The file sits beside the state directory, not inside it. The state directory holds only the checkpoint and the page files.
+  - The file sits inside the state directory, at `warehouse/whd.duckdb`. It inherits what ADR 0004 already proves there: the durable volume, the marker check, and the one-writer lock. A sibling location would have needed a second mount, marker and deploy contract. (Amended before the build; the first draft put it beside.)
 - **A DuckDB adapter at the existing `Warehouse` seam** (`watermark`, `load`).
   - **Load history.** COPY's load history is replaced by a `loaded_files` table keyed on the page file name. Names are content-hashed, so the ADR 0005 rule carries over unchanged: an identical page is skipped and changed data loads.
   - **Connection lifetime.** DuckDB allows one read-write process per file. The adapter opens a connection for each operation and closes it afterwards, so ingest never holds the file while dbt needs it.

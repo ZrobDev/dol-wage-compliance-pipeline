@@ -2,7 +2,7 @@
 
 A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) enforcement data. It answers three questions: which industries and states see wage-law violations, how much back pay is owed, and how that changes over time.
 
-**Status: M1 and M2 done; paused since 2026-12-17.** The Snowflake trial ended in December 2026 and the account is suspended, so the weekly DAG is paused. M3 moves the warehouse to DuckDB on the homelab, with no warehouse bill (ADR 0006).
+**Status: M1 and M2 done; paused since 2026-12-17.** The Snowflake trial ended in December 2026 and the account is suspended, so the weekly DAG is paused. M3 moves the warehouse to DuckDB on the homelab, with no warehouse bill (ADR 0006): the code runs on DuckDB since #45, and the host follows after a parity check against the full-load numbers below.
 - **Data loaded:** every WHD enforcement case (370,964 cases, FY2005 onward), in the now-suspended Snowflake account.
 - **Models:** a deduplicated staging layer and a star schema, 41 dbt tests.
 - **Public output:** one public aggregate and [one chart on Tableau Public](https://public.tableau.com/views/BackwagesowedbyindustryDOLWHD/BackwagesowedbyindustryDOLWHD).
@@ -15,7 +15,7 @@ A data pipeline over the U.S. Department of Labor Wage and Hour Division (WHD) e
   <img alt="Architecture: the DOL WHD API feeds the pipeline CLI on a homelab Docker host, which writes page files to a state volume and COPYs them into Snowflake RAW; Airflow runs the ingest and, through Cosmos, dbt, which builds the public aggregate; a manual export writes the CSV that is uploaded to Tableau Public. Doppler supplies secrets and Airflow pings healthchecks.io." src="docs/architecture/architecture.png">
 </picture>
 
-The diagram and the flow below show the Snowflake build that ran until the trial ended. M3 replaces Snowflake RAW and `dbt-snowflake` with DuckDB and `dbt-duckdb`; the rest of the path stays (ADR 0006).
+The diagram shows the Snowflake build that ran until the trial ended; the flow below is the DuckDB build that replaces it (ADR 0006). Only RAW and the dbt adapter changed.
 
 Source: `docs/architecture/architecture.src.html`, built with the [stack-diagram](https://github.com/caru-ini/stack-diagram) skill. Icons: svgl, gilbarbara/logos, Lucide, DopplerHQ; brand logos are their owners' trademarks.
 
@@ -23,8 +23,9 @@ Source: `docs/architecture/architecture.src.html`, built with the [stack-diagram
 Airflow 3 + Cosmos  (weekly DAG on a homelab Docker host; secrets from Doppler as /run/secrets; pings healthchecks.io)
 DOL WHD API  (key in the query string, 6 MB response cap, ~10 requests per 15 min)
   -> pipeline ingest   Python + httpx: 1,500-row pages, backoff on 429, 502, 503 and 504, resumable checkpoint,
-                       load_dt watermark, key redaction; every page to disk, then one COPY
-  -> Snowflake RAW     internal stage, PUT + COPY into one VARIANT column (append-only)
+                       load_dt watermark, key redaction; every page to disk, then one load pass
+  -> DuckDB RAW        whd.duckdb in the state directory: one JSON column (append-only), and
+                       raw.loaded_files, so a page already loaded is skipped
   -> dbt staging       base_whd__enforcement (newest version per case)
                        stg_whd__cases, stg_whd__case_acts (27 acts unpivoted)
   -> dbt marts         dim_industry, dim_state, dim_date, fct_compliance_actions (case x act)
@@ -38,7 +39,7 @@ Decisions are recorded in `docs/adr/`:
 - **0003:** a thin ingest CLI now, with orchestration in M2.
 - **0004:** a durable state directory (`PIPELINE_STATE_DIR`) for the checkpoint and page files, with one writer at a time.
 - **0005:** ingest loads in one pass; the per-page COPY is gone.
-- **0006:** DuckDB replaces Snowflake after the trial ended (accepted; built in M3).
+- **0006:** DuckDB replaces Snowflake after the trial ended; the file lives in the state directory.
 
 ## What the data says about itself
 
@@ -69,18 +70,17 @@ Loading a backfill one page per COPY kept the warehouse awake about a third of t
 Prerequisites:
 - [uv](https://docs.astral.sh/uv/) (Python 3.13 is pinned in `.python-version`).
 - A free DOL API key from the [DOL Open Data Portal](https://dataportal.dol.gov/).
-- A Snowflake account, until M3 replaces it with DuckDB (ADR 0006). Run `infra/snowflake/bootstrap.sql` once as ACCOUNTADMIN; it is idempotent.
-- Runtime variables, injected by a secrets manager: `DOL_API_KEY`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PRIVATE_KEY` (PKCS#8 PEM).
+- `DOL_API_KEY`, injected by a secrets manager, for `ingest` only. `load`, `dbt build` and `export` read the local DuckDB file and need no credentials.
 
 ```
 uv run pytest                                    # offline, no credentials
-uv run pipeline ingest --full                    # first backfill (~6 h, bound by the API quota)
-uv run pipeline ingest                           # later runs: only records past the load_dt watermark
-uv run pipeline load                             # load any page files left on disk
-uv run dbt build --project-dir dbt --profiles-dir dbt
+doppler run -p data-projects -c prd -- uv run pipeline ingest --full   # first backfill (~6 h, bound by the API quota)
+doppler run -p data-projects -c prd -- uv run pipeline ingest          # later runs: only records past the load_dt watermark
+uv run pipeline load                             # load any page files on disk that DuckDB lacks
+uv run dbt build --project-dir dbt --profiles-dir dbt   # every model and test, on state/warehouse/whd.duckdb
 ```
 
-The checkpoint and page files live in `./state` by default. Under Airflow, set `PIPELINE_STATE_DIR` to the mounted volume, which must already exist and carry the `.whd-state-volume` marker (ADR 0004, `infra/airflow/README.md`), so the state survives container restarts. Only one `ingest` or `load` runs per state directory at a time: a second one exits with code 3.
+The checkpoint, the page files and the DuckDB file live in `./state` by default. Under Airflow, set `PIPELINE_STATE_DIR` to the mounted volume, which must already exist and carry the `.whd-state-volume` marker (ADR 0004, `infra/airflow/README.md`), so the state survives container restarts. Only one `ingest` or `load` runs per state directory at a time: a second one exits with code 3.
 
 CI runs ruff, pytest, `dbt parse` and gitleaks on every pull request. None of these need credentials.
 
@@ -91,7 +91,7 @@ CI runs ruff, pytest, `dbt parse` and gitleaks on every pull request. None of th
 The chart reads `agg_industry_state_year` (sector × state × fiscal year, small cells suppressed), exported as a CSV and uploaded in Tableau Public's web editor. Suppressed cells are filtered out of the chart; they carry no figures anyway. The upload is a static extract. Tableau Public has no publishing API and refreshes automatically only from Google Sheets, so after a weekly run that loaded new rows (DOL loads about quarterly), refresh it by hand:
 
 ```bash
-doppler run -p data-projects -c prd -- uv run pipeline export   # rows=… path=state/exports/agg_industry_state_year.csv
+uv run pipeline export   # rows=… path=state/exports/agg_industry_state_year.csv
 ```
 
 Then replace the data source in Tableau Public's web editor with that file, and check that the status bar shows more than 0 marks before Publish. The export refuses to write (exit 5) if any cell breaks the small-cell rule, and a failed run leaves the previous file in place.
