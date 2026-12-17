@@ -24,7 +24,7 @@ The source is small (about 370,000 cases, loaded about quarterly), so it doesn't
   - **Connection lifetime.** DuckDB allows one read-write process per file. The adapter opens a connection for each operation and closes it afterwards, so ingest never holds the file while dbt needs it.
   - **Tests.** The in-memory test adapter stays, so the seam keeps two adapters.
 - **dbt on `dbt-duckdb`.** The staging models are ported from Snowflake's VARIANT syntax to DuckDB's JSON functions. The marts and the dbt tests stay.
-- **RAW is reloaded from the page files** on the state volume with `pipeline load`. No 6-hour API backfill is needed while those files are kept.
+- **RAW is rebuilt by a full API backfill.** The first draft reloaded it from the page files on the state volume, but the volume held none when M3 was deployed. A `pipeline ingest --full` on 2026-12-17 wrote 248 pages (370,964 rows), and they now stay on the volume, so a later rebuild needs only `pipeline load`. (Amended 2026-12-17.)
 - **Tableau Public refreshes from a Google Sheet.**
   - `pipeline export` writes the checked aggregate to the Sheet through a service account. Tableau Public refreshes automatically only from Google Sheets.
   - ADR 0002 is unchanged: only aggregates leave, and the small-cell check runs before any write.
@@ -36,4 +36,5 @@ The source is small (about 370,000 cases, loaded about quarterly), so it doesn't
 - No warehouse bill. The cost incident behind ADR 0005 can't recur. The one-pass load stays anyway, because it is also the simplest load path.
 - One writer at a time now applies to the warehouse as well as the state directory. The DAG already runs one run at a time (`max_active_runs=1`), and ingest and dbt run in sequence.
 - Anyone who wants Snowflake back writes a Snowflake adapter at the same seam. M6 plans that as an overlay for a company deployment.
-- Until M3 ships, the weekly DAG and its healthchecks.io checks stay paused (`infra/airflow/README.md`).
+- dbt and the adapter run DuckDB at a 1GB memory limit, inside the 4 GiB container. On the full load that took one DuckDB thread and an inlined CTE in `stg_whd__case_acts` (#47), and a full `dbt build` now takes about 20 minutes.
+- The weekly DAG was paused from 2026-12-17 until the DuckDB build matched the Snowflake full-load numbers, the same day (`infra/airflow/README.md`).
