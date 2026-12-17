@@ -28,7 +28,9 @@
     {'act': 'eev', 'violations': 'eev_violtn_cnt', 'back_wages': none, 'employees': none, 'cmp': none}
 ] %}
 
-with deduplicated as (
+-- not materialized: with the default, the tests over this view ran out of memory at 1GB on the
+-- full load (2026-12-17); inlining the 27 reads of the payload fits.
+with deduplicated as not materialized (
     select case_id, payload from {{ ref('base_whd__enforcement') }}
 ),
 unpivoted as (

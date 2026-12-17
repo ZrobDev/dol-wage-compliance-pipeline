@@ -1,6 +1,7 @@
 """The DuckDB adapter for `ingest.Warehouse`, tested on a real database file (ADR 0006)."""
 
 import gzip
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -100,3 +101,13 @@ def test_aggregate_reads_the_mart_in_publish_order(sd):
     header, got = db.aggregate()
     assert header == ["sector_code", "state_code", "fiscal_year", "cases"]
     assert got == [("11", "CA", 2019, 5), ("11", "CA", 2021, 4), ("23", "TX", 2020, 7)]
+
+
+def test_dbt_profile_leaves_temp_directory_to_duckdb():
+    # dbt-duckdb re-applies `settings` on every node; once a spill has used the temp directory,
+    # DuckDB refuses to set it again, even to the same path, and every later node fails.
+    import yaml
+
+    profile = yaml.safe_load((Path(__file__).parents[1] / "dbt/profiles.yml").read_text())
+    for name, target in profile["whd"]["outputs"].items():
+        assert "temp_directory" not in target.get("settings", {}), name
