@@ -13,6 +13,9 @@ whd:
       settings:
         # The same limit as warehouse.DuckDB: spill to disk instead of sizing to the host's RAM.
         memory_limit: 1GB
-        temp_directory: "{{ env_var('PIPELINE_STATE_DIR', 'state') }}/warehouse/tmp"
+        # One DuckDB thread: at two, agg_industry_state_year needs more than 1GB on the full load.
+        threads: 1
+        # No temp_directory: dbt-duckdb re-applies settings on every node, and DuckDB refuses to
+        # switch it once a spill has used it. The default, whd.duckdb.tmp, is on the state volume.
     # Airflow on the homelab names this target; PIPELINE_STATE_DIR is the mounted volume there.
     homelab: *duckdb

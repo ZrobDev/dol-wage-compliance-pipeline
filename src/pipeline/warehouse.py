@@ -114,7 +114,8 @@ class DuckDB:
     def _connect(self, read_only: bool = False) -> duckdb.DuckDBPyConnection:
         # An explicit limit, so DuckDB spills to disk inside the container's memory instead of
         # sizing itself to the host's RAM and getting OOM-killed. dbt/profiles.yml sets the same.
-        config = {"memory_limit": "1GB", "temp_directory": str(self.path.parent / "tmp")}
+        # The spill goes to DuckDB's default, whd.duckdb.tmp beside the file on the state volume.
+        config = {"memory_limit": "1GB"}
         return duckdb.connect(str(self.path), read_only=read_only, config=config)
 
     def watermark(self) -> str | None:
