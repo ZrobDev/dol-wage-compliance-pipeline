@@ -20,10 +20,11 @@ EXPECTED = {
     "airflow_jwt_secret": {"airflow-scheduler", "airflow-apiserver"},
     "airflow_api_secret_key": {"airflow-apiserver"},
     "dol_api_key": {"airflow-scheduler"},
+    "google_sa_key": {"airflow-scheduler"},
     "whd_ping_base": {"airflow-scheduler"},
 }
 
-PIPELINE_ONLY = ("dol_api_key", "whd_ping_base")
+PIPELINE_ONLY = ("dol_api_key", "google_sa_key", "whd_ping_base")
 
 
 def check(text: str) -> list[str]:

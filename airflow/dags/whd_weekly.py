@@ -1,4 +1,4 @@
-"""WHD pipeline, weekly: incremental ingest, then every dbt model and test through Cosmos.
+"""WHD pipeline, weekly: incremental ingest, every dbt model and test through Cosmos, then export.
 
 The tasks wrap the M1 commands and do not rewrite them (ADR 0003). The full backfill is not a
 DAG run: it takes about 6 hours and is started by hand (infra/airflow/README.md).
@@ -60,6 +60,15 @@ with DAG(
         default_args={"retries": 1},
     )
 
+    # After a run that loaded rows: the checked aggregate to the CSV and the Google Sheet that
+    # Tableau Public re-reads every 24 hours (ADR 0006). Skipped with dbt on a quiet week.
+    export = BashOperator(
+        task_id="export",
+        bash_command=f"{PIPELINE}/.venv/bin/pipeline export",
+        retries=1,
+        execution_timeout=timedelta(minutes=15),
+    )
+
     # Alerts are plain tasks, not callbacks: Airflow 3 runs callbacks in the dag-processor, which
     # holds no secrets. These run in the scheduler (LocalExecutor), next to /run/secrets.
     # A failed ping fails its task; the check then goes late on healthchecks.io and alerts anyway.
@@ -86,6 +95,6 @@ with DAG(
         else:
             ping("whd-drift", body=f"host runs {revision[:7]}; no image path changed on main")
 
-    ingest >> dbt >> ping_ok()
-    [ingest, dbt] >> ping_fail()
+    ingest >> dbt >> export >> ping_ok()
+    [ingest, dbt, export] >> ping_fail()
     drift()

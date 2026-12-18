@@ -30,7 +30,8 @@ DOL WHD API  (key in the query string, 6 MB response cap, ~10 requests per 15 mi
                        stg_whd__cases, stg_whd__case_acts (27 acts unpivoted)
   -> dbt marts         dim_industry, dim_state, dim_date, fct_compliance_actions (case x act)
                        agg_industry_state_year  (public: aggregates only, small cells suppressed)
-  -> CSV export -> Tableau Public
+  -> pipeline export   the checked aggregate to a CSV and a Google Sheet
+  -> Tableau Public    re-reads the Sheet every 24 hours
 ```
 
 Decisions are recorded in `docs/adr/`:
@@ -70,7 +71,7 @@ Loading a backfill one page per COPY kept the warehouse awake about a third of t
 Prerequisites:
 - [uv](https://docs.astral.sh/uv/) (Python 3.13 is pinned in `.python-version`).
 - A free DOL API key from the [DOL Open Data Portal](https://dataportal.dol.gov/).
-- `DOL_API_KEY`, injected by a secrets manager, for `ingest` only. `load`, `dbt build` and `export` read the local DuckDB file and need no credentials.
+- `DOL_API_KEY`, injected by a secrets manager, for `ingest` only. `load`, `dbt build` and `export` read the local DuckDB file and need no credentials; `export` also writes the Google Sheet when `WHD_SHEET_ID` and `GOOGLE_SA_KEY` are set (`infra/airflow/README.md`).
 
 ```
 uv run pytest                                    # offline, no credentials
@@ -88,15 +89,13 @@ CI runs ruff, pytest, `dbt parse` and gitleaks on every pull request. None of th
 
 [Back wages owed by industry (DOL WHD)](https://public.tableau.com/views/BackwagesowedbyindustryDOLWHD/BackwagesowedbyindustryDOLWHD) on Tableau Public.
 
-The chart reads `agg_industry_state_year` (sector × state × fiscal year, small cells suppressed), exported as a CSV and uploaded in Tableau Public's web editor. Suppressed cells are filtered out of the chart; they carry no figures anyway. The upload is a static extract. Tableau Public has no publishing API and refreshes automatically only from Google Sheets, so after a weekly run that loaded new rows (DOL loads about quarterly), refresh it by hand:
+The chart reads `agg_industry_state_year` (sector × state × fiscal year, small cells suppressed). Suppressed cells are filtered out of the chart; they carry no figures anyway. Tableau Public has no publishing API and refreshes automatically only from Google Sheets, every 24 hours. So after a weekly run that loaded new rows (DOL loads about quarterly), the DAG's `export` task writes the checked aggregate to a Google Sheet. Once the workbook's data source is that Sheet (`infra/airflow/README.md`, Google Sheet export, step 6), the chart picks it up on Tableau Public's next daily refresh; until then it reads an uploaded CSV. By hand, or without a Sheet:
 
 ```bash
 uv run pipeline export   # rows=… path=state/exports/agg_industry_state_year.csv
 ```
 
-Then replace the data source in Tableau Public's web editor with that file, and check that the status bar shows more than 0 marks before Publish. The export refuses to write (exit 5) if any cell breaks the small-cell rule, and a failed run leaves the previous file in place.
-
-M3 removes the hand upload: the export writes the same checked aggregate to a Google Sheet, and Tableau Public refreshes from it (ADR 0006).
+Without a Sheet, replace the data source in Tableau Public's web editor with that file, and check that the status bar shows more than 0 marks before Publish. The export refuses to write anything (exit 5) if any cell breaks the small-cell rule, and a failed run leaves the previous CSV in place.
 
 ## Milestones
 
@@ -104,7 +103,7 @@ M3 removes the hand upload: the export writes the same checked aggregate to a Go
 |---|---|---|
 | M1 | One source, then warehouse raw, then dbt staging and marts with tests and docs, then one chart. Runs locally. | done |
 | M2 | Orchestration with Airflow 3 and Cosmos on the homelab: a weekly DAG over `pipeline ingest` and the dbt models (`infra/airflow/`). | done |
-| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW rebuilt by a full API backfill, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | in progress: DuckDB live since 2026-12-17 and the Snowflake code deleted; next, the Google Sheet export |
+| M3 | A free warehouse (ADR 0006): DuckDB behind the `Warehouse` seam, `dbt-duckdb`, RAW rebuilt by a full API backfill, and the export written to a Google Sheet that Tableau Public refreshes from. Runs on the homelab Docker host. | in progress: DuckDB live since 2026-12-17, the Snowflake code deleted, and the export writes the Google Sheet; left: point the Tableau workbook at the Sheet |
 | M4 | Kubernetes: k3s on a Proxmox VM built by Terraform, Airflow's Helm chart, Argo CD, and External Secrets from Doppler. | |
 | M5 | Supply chain: the image on GHCR, a Trivy scan, a cosign signature, and a kind smoke test in CI. | |
 | M6 | Metrics (Prometheus, Grafana), and an overlay for a managed cluster, S3 and a company warehouse. | |
