@@ -91,12 +91,15 @@ services:
       <<: *airflow-env
       # A literal, never ${...}: an unset variable must not turn into an empty path.
       PIPELINE_STATE_DIR: /var/lib/pipeline/state
+      # Not a credential: the Sheet is shared only with the service account and the owner.
+      WHD_SHEET_ID: ${WHD_SHEET_ID:?set WHD_SHEET_ID}
     secrets:
       - postgres_password
       - airflow_fernet_key
       - airflow_jwt_secret
       - airflow_api_secret_key
       - dol_api_key
+      - google_sa_key
       - whd_ping_base
     volumes:
       - logs:/opt/airflow/logs
@@ -131,6 +134,9 @@ secrets:
     environment: AIRFLOW_API_SECRET_KEY
   dol_api_key:
     environment: DOL_API_KEY
+  # Google service-account key (JSON) that writes the export Sheet (ADR 0006).
+  google_sa_key:
+    environment: GOOGLE_SA_KEY
   # healthchecks.io ping base, https://hc-ping.com/<ping-key>: it lets anyone ping these checks.
   whd_ping_base:
     environment: WHD_PING_BASE

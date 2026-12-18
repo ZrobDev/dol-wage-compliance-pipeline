@@ -26,7 +26,10 @@ Every secret is a Compose secret at `/run/secrets/<name>`, sourced from an env v
 | `airflow_jwt_secret` | `AIRFLOW_JWT_SECRET` | `openssl rand -hex 32` |
 | `airflow_api_secret_key` | `AIRFLOW_API_SECRET_KEY` | `openssl rand -hex 32` |
 | `dol_api_key` | `DOL_API_KEY` | already in Doppler |
+| `google_sa_key` | `GOOGLE_SA_KEY` | the JSON key of the service account that writes the export Sheet ([Google Sheet export](#google-sheet-export)) |
 | `whd_ping_base` | `WHD_PING_BASE` | `https://hc-ping.com/<ping-key>` from the healthchecks.io project ([Alerts](#alerts)). It is the only thing needed to ping the checks, so treat it as a secret |
+
+`WHD_SHEET_ID`, the export Sheet's ID, is plain config, not a secret: the scheduler gets it as an env var, and compose refuses to start without it. It lives in Doppler too, because the repo is public.
 
 Generated values go straight from `openssl` into Doppler over stdin and are never printed, for example `openssl rand -hex 32 | doppler secrets set AIRFLOW_JWT_SECRET -p data-projects -c prd`.
 
@@ -133,6 +136,27 @@ Setup, once:
 Pausing the DAG for more than a week? Pause both checks in the healthchecks.io web UI too, or they alert every Monday. A paused check resumes on its next ping, unless its manual-resume option is on.
 
 Pings are ordinary tasks, not callbacks: Airflow 3 runs callbacks in the dag-processor, which holds no secrets. A ping that fails fails its task, and the check then goes late.
+
+## Google Sheet export
+
+`pipeline export` writes the checked aggregate to a CSV in the state volume and, when `WHD_SHEET_ID` is set, to a Google Sheet. The DAG's `export` task runs it after dbt, so a quiet week skips it. Tableau Public re-reads a Google Sheets source every 24 hours at a time it picks (the author can press **Request Update**); no other source refreshes on its own (ADR 0006).
+
+Setup, once, before the deploy that brings this section (compose refuses to start without both values):
+
+1. Google Cloud console: create a project, enable the **Google Sheets API**, then create a service account with no roles. Under **Keys**, add a JSON key; it downloads as a file.
+2. Into Doppler over stdin, compared, then gone from disk. Doppler drops the file's trailing newline, so the compare parses both sides as JSON instead of hashing bytes; nothing is printed:
+   ```bash
+   sh -c 'doppler secrets set GOOGLE_SA_KEY -p data-projects -c prd < key.json >/dev/null && doppler secrets get GOOGLE_SA_KEY -p data-projects -c prd --plain | python3 -c "import json, sys; sys.exit(json.load(sys.stdin) != json.load(open(\"key.json\")))" && shred -u key.json && echo stored'
+   ```
+3. Google Sheets: create a spreadsheet, rename its first tab to `agg_industry_state_year`, and share it as **Editor** with the service account's address (the key's `client_email`).
+4. Copy the ID from the Sheet's URL (between `/d/` and `/edit`) and store it: `doppler secrets set WHD_SHEET_ID=THE_ID -p data-projects -c prd`.
+5. Deploy, then fill the Sheet once without waiting for DOL:
+   ```bash
+   docker compose exec airflow-scheduler /opt/pipeline/.venv/bin/pipeline export   # rows=… sheet=written
+   ```
+6. Tableau Public, in the browser: edit the workbook, replace the CSV data source with the Sheet through the **Google Drive** connector, check that the status bar shows more than 0 marks, and publish.
+
+The export writes the new rows first and clears what is left below them afterwards, so a failure between the two calls leaves the old rows or the new ones, never an empty Sheet.
 
 ## Backfill
 

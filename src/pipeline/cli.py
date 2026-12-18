@@ -1,12 +1,13 @@
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
 import httpx
 
 from pipeline import state, warehouse
-from pipeline.export import ExportError, export
+from pipeline.export import ExportError, export, google_sheet
 from pipeline.ingest import IngestError, ingest, load_pending
 from pipeline.secrets import secret
 from pipeline.state import StateDirError
@@ -35,7 +36,7 @@ def main(argv=None) -> int:
         "--defer-load",
         action="store_true",
         help="no-op, kept so existing commands still parse: ingest always writes every page "
-        "to disk first and loads them in one COPY at the end (ADR 0005)",
+        "to disk first and loads them in one pass at the end (ADR 0005)",
     )
     ingest_parser.add_argument(
         "--empty-exit-code",
@@ -56,7 +57,8 @@ def main(argv=None) -> int:
     export = subcommands.add_parser(
         "export",
         help="write agg_industry_state_year to <state dir>/exports/ as the CSV for the "
-        "Tableau Public chart; refuses (exit 5) if a small cell carries figures",
+        "Tableau Public chart, and to the Google Sheet when WHD_SHEET_ID is set; refuses "
+        "(exit 5) if a small cell carries figures",
     )
     export.add_argument(
         "--state-dir",
@@ -80,8 +82,10 @@ def _dispatch(args: argparse.Namespace, sd: state.StateDir) -> int:
 
     if args.command == "export":
         path = sd.path / "exports" / "agg_industry_state_year.csv"
-        rows = export(store, path)
-        print(f"rows={rows} path={path}")
+        sheet_id = os.environ.get("WHD_SHEET_ID", "").strip()
+        sheet = google_sheet(sheet_id, secret("GOOGLE_SA_KEY")) if sheet_id else None
+        rows = export(store, path, sheet)
+        print(f"rows={rows} path={path} sheet={'written' if sheet else 'off'}")
         return 0
 
     if args.command == "load":
