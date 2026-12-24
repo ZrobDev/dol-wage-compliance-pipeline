@@ -83,7 +83,7 @@ uv run dbt build --project-dir dbt --profiles-dir dbt   # every model and test, 
 
 The checkpoint, the page files and the DuckDB file live in `./state` by default. Under Airflow, set `PIPELINE_STATE_DIR` to the mounted volume, which must already exist and carry the `.whd-state-volume` marker (ADR 0004, `infra/airflow/README.md`), so the state survives container restarts. Only one `ingest` or `load` runs per state directory at a time: a second one exits with code 3.
 
-CI runs ruff, pytest, `dbt parse` and gitleaks on every pull request. None of these need credentials.
+CI runs ruff, pytest, `dbt parse`, gitleaks, zizmor, semgrep and trivy on every pull request. None of these need credentials.
 
 ## Chart
 
